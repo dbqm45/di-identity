@@ -192,11 +192,39 @@ organizację, osobę z hasłem i publicznego klienta testowego: tylko w teście,
 2. Google Cloud: klient OAuth typu „Web application”, adres przekierowania
    `https://<domena>/realms/suite/broker/google/endpoint`, zakresy `openid email profile` (ADR 17 §2.3).
 3. Na maszynie: klon repo, `.env` z `.env.example` (domena, hasła baz, administrator Keycloak, klient Google,
-   adresy przekierowań aplikacji), potem `docker compose up -d --build` i `docker compose run --rm admin configure`.
-4. Po pierwszym logowaniu do konsoli Keycloak (tunel SSH do `keycloak:8080`): stały administrator w realmie
-   `master` zamiast tymczasowego, nowe hasło w `.env`.
-5. Kopie zapasowe: `pg_dump` obu baz (`identity`, `keycloak`) codziennie poza maszynę — do ustalenia przy
-   wdrożeniu (procedura jeszcze nie spisana).
+   adresy przekierowań aplikacji — przed `configure`, bo to on je zapisuje w realmie), potem:
+
+   ```sh
+   docker compose up -d --build
+   docker compose run --rm admin configure
+   # sekrety klientów do .env; obraz działa jako `node` bez zapisu w /app, więc plik przez wolumin i jako root
+   docker compose run --rm -u root -v "$PWD:/out" admin secrets --env-file /out/.env
+   docker compose up -d app          # usługa czyta nowy sekret przy starcie
+   ```
+
+4. Konsola Keycloak nie jest publiczna (`Caddyfile`: `/admin/*` idzie do usługi, `/realms/master` odpowiada 404).
+   Dostęp przez tunel SSH na adres kontenera:
+
+   ```sh
+   ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q keycloak)")
+   ssh -L 8080:$ip:8080 <maszyna>    # na swoim komputerze; konsola: http://localhost:8080/admin/
+   ```
+
+   Keycloak podaje konsolę pod `KC_HOSTNAME_ADMIN` (domyślnie `http://localhost:8080`, `KEYCLOAK_ADMIN_URL` w `.env`
+   przy innym porcie tunelu). Tam: stały administrator w realmie `master` zamiast tymczasowego, nowe hasło w `.env`.
+5. Kopie zapasowe: `deploy/backup.sh` z crona (`pg_dump` obu baz do `backups/<data>/`, 14 dni, z `BACKUP_REMOTE`
+   kopia przez rsync poza maszynę, np. Hetzner Storage Box). Po pierwszej kopii i potem co kwartał
+   `deploy/restore-check.sh`: odtwarza kopię w osobnym kontenerze i sprawdza realm `suite` i tabele usługi.
+
+   ```sh
+   15 3 * * * cd /opt/di-identity && deploy/backup.sh >> backups/backup.log 2>&1
+   ```
+
+Próba generalna 2026-11-30 (cały `compose.yaml` z obrazem usługi i Caddy, domena `id.suite.test` z certyfikatem
+lokalnym Caddy zamiast Let's Encrypt, bez prawdziwego Google): kroki 3–5 przeszły; token konta usługowego
+`di-channels` wydany pod publiczną domeną i sprawdzony przez usługę; konsola i realm `master` z zewnątrz 404.
+Usługa czyta wystawcę pod `https://SERVICE_DOMAIN`, a w sieci compose ta nazwa wskazuje na Caddy (alias), więc
+żądanie nie wychodzi na publiczny adres maszyny.
 
 ## Niesprawdzone albo jeszcze nie zrobione
 
@@ -206,5 +234,5 @@ organizację, osobę z hasłem i publicznego klienta testowego: tylko w teście,
   ukrycie formularza albo logowanie „najpierw e-mail” z przekierowaniem do dostawcy organizacji — osobny krok.
 - Powiązanie dostawcy tożsamości z organizacją (przekierowanie po domenie e-mail) i dołączanie osoby do
   organizacji po domenie `hd` z Google: do zrobienia razem z AC1.
-- Pełny stos w compose (obraz usługi i Caddy z certyfikatem) nie był uruchomiony: obraz buduje CI; lokalnie
-  sprawdzony Keycloak w trybie `start` z Postgresem z `compose.yaml` i poprawność `Caddyfile`.
+- Certyfikat z Let's Encrypt i logowanie osoby przez przeglądarkę na maszynie z prawdziwą domeną: próba generalna
+  (wyżej) szła z certyfikatem lokalnym i bez klienta Google.
