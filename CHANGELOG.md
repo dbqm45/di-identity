@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.14] - 2026-11-30
+
+### Added
+
+- **keycloak:** sign people in without a password page (#18)
+
 ## [0.1.13] - 2026-11-30
 
 ### Added
