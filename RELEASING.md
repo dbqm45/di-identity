@@ -21,7 +21,9 @@ a `npm run lint:commit -- "feat(api): …"` sprawdza jeden tytuł.
 
 Po każdym scaleniu do `main` workflow Release liczy wersję z commitów od ostatniego tagu, dopisuje wpis do
 `CHANGELOG.md`, zapisuje commit `chore(release): X.Y.Z`, uruchamia testy na tym commicie i dopiero wtedy tworzy tag
-i GitHub Release. Pierwsza wersja (`0.1.0` z `package.json`, bez tagu) jest wydawana tak, jak jest.
+i GitHub Release. Każdy commit na `main`, który przeszedł testy, dostaje też obraz kontenera w
+`ghcr.io/<właściciel>/<repo>` (`:latest`, `:sha-<commit>`, a przy nowej wersji `:X.Y.Z`), sprawdzony wcześniej
+uruchomieniem z prawdziwym Postgresem; z niego korzysta `dbqm45/di-deploy`. Pierwsza wersja (`0.1.0` z `package.json`, bez tagu) jest wydawana tak, jak jest.
 
 **1.0.0** wydaje się świadomie (`npm run release -- 1.0.0` na gałęzi i PR), gdy ktoś zależy od API usługi. Tag
 wydanej wersji nigdy się nie przesuwa ani nie jest używany ponownie.
