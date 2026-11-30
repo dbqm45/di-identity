@@ -155,7 +155,7 @@ jobs:
             -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres -e DATABASE_SSL=false \
             -e OIDC_ISSUER=https://id.smoke.invalid/realms/suite -e OIDC_AUDIENCE=smoke \
             -e DI_EVENTS_SECRET="$(openssl rand -hex 32)" service:candidate
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:3000/health | grep -q '"database":"ok"' && exit 0
             sleep 2
           done
