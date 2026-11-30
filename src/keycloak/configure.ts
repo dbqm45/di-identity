@@ -14,7 +14,8 @@ import { AdminError, type Admin } from './admin.ts';
  *   `email: true` (DI3), also removed from the realm defaults so a new client never gets it by accident;
  * - public clients for tools that sign people in on their own machine (the MCP client of DI Decision): PKCE, no
  *   secret, no service account, never `email`; their tokens carry only the roles and audience of one product client;
- * - Google as identity provider when its client id and secret are in the environment (DI2).
+ * - Google as identity provider when its client id and secret are in the environment (DI2);
+ * - with Google, the browser flow `suite browser`: e-mail first, then Google; no password page (DI1).
  */
 export interface SuiteClient {
   clientId: string;
@@ -59,6 +60,14 @@ export const SUITE_SCOPE = 'suite-identity';
  */
 export const CREATE_ONLY_FLOW = 'first broker login - create only';
 const CREATE_ONLY_STEPS = ['idp-review-profile', 'idp-create-user-if-unique', 'idp-add-organization-member'];
+/**
+ * The browser sign-in without a password page (DI1: people have no passwords). A copy of Keycloak's `browser` flow:
+ * the session cookie, `kc_idp_hint`, and the organizations' e-mail-first page (an e-mail of an organization's domain
+ * goes to its own provider) stay; the password form and its second factor are replaced by a redirect to the realm's
+ * provider (Google), so any other e-mail continues there instead of to a password nobody has.
+ */
+export const BROWSER_FLOW = 'suite browser';
+const BROWSER_FALLBACK_CONFIG = 'suite default provider';
 /**
  * Scopes every product client gets; `email` only for DI3 clients. `basic` carries `sub` in Keycloak 26;
  * `service_account` (Keycloak adds it to clients with a service account) carries `client_id`, by which other suite
@@ -343,6 +352,8 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
   for (const e of steps) if (e.requirement !== 'REQUIRED') await admin.call('PUT', flowPath, { id: e.id, requirement: 'REQUIRED' });
   log(`authentication flow ${CREATE_ONLY_FLOW}: ${CREATE_ONLY_STEPS.join(', ')}`);
 
+  await configureBrowserFlow(admin, R, log);
+
   // A person may not change their username (the review form at the first sign-in offered it): only an administrator.
   const profile = await admin.call<{ attributes: { name: string; permissions?: { view?: string[]; edit?: string[] } }[] }>('GET', `${R}/users/profile`);
   const usernameAttribute = profile.attributes.find((a) => a.name === 'username');
@@ -350,4 +361,70 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     usernameAttribute.permissions = { view: usernameAttribute.permissions?.view ?? ['admin', 'user'], edit: ['admin'] };
     await admin.call('PUT', `${R}/users/profile`, profile);
   }
+}
+
+interface Execution {
+  id: string;
+  level: number;
+  providerId?: string;
+  displayName?: string;
+  authenticationFlow?: boolean;
+  requirement: string;
+  authenticationConfig?: string;
+}
+
+/** `BROWSER_FLOW` as the realm's browser flow, rebuilt when its steps differ; skipped while no provider is configured. */
+async function configureBrowserFlow(admin: Admin, R: string, log: (line: string) => void): Promise<void> {
+  const providers = await admin.call<Named[]>('GET', `${R}/identity-provider/instances`);
+  const fallback = providers.find((p) => p.alias === 'google')?.alias;
+  if (!fallback) {
+    log(`authentication flow ${BROWSER_FLOW}: skipped (no google provider yet; the password page stays, unusable)`);
+    return;
+  }
+  const realm = await admin.call<{ browserFlow?: string }>('GET', R);
+  const path = (alias: string) => `${R}/authentication/flows/${encodeURIComponent(alias)}/executions`;
+  const flows = await admin.call<Named[]>('GET', `${R}/authentication/flows`);
+  if (flows.some((f) => f.alias === BROWSER_FLOW) && !(await browserFlowFits(admin, R, path, fallback))) {
+    if (realm.browserFlow === BROWSER_FLOW) await admin.call('PUT', R, { browserFlow: 'browser' });
+    const id = flows.find((f) => f.alias === BROWSER_FLOW)?.id;
+    await admin.call('DELETE', `${R}/authentication/flows/${id}`);
+    flows.splice(flows.findIndex((f) => f.alias === BROWSER_FLOW), 1);
+  }
+  if (!flows.some((f) => f.alias === BROWSER_FLOW)) {
+    await admin.call('POST', `${R}/authentication/flows/browser/copy`, { newName: BROWSER_FLOW });
+    const steps = await admin.call<Execution[]>('GET', path(BROWSER_FLOW));
+    const forms = formsOf(steps);
+    if (!forms?.displayName) throw new Error(`authentication flow ${BROWSER_FLOW}: no "forms" step in the copy of browser`);
+    for (const e of childrenOf(steps, forms)) await admin.call('DELETE', `${R}/authentication/executions/${e.id}`);
+    await admin.call('POST', `${path(forms.displayName)}/execution`, { provider: 'identity-provider-redirector' });
+    const redirect = childrenOf(await admin.call<Execution[]>('GET', path(BROWSER_FLOW)), forms)[0];
+    if (!redirect) throw new Error(`authentication flow ${BROWSER_FLOW}: the redirect step was not added`);
+    await admin.call('PUT', path(BROWSER_FLOW), { id: redirect.id, requirement: 'REQUIRED' });
+    await admin.call('POST', `${R}/authentication/executions/${redirect.id}/config`, { alias: BROWSER_FALLBACK_CONFIG, config: { defaultProvider: fallback } });
+  }
+  if (realm.browserFlow !== BROWSER_FLOW) await admin.call('PUT', R, { browserFlow: BROWSER_FLOW });
+  log(`authentication flow ${BROWSER_FLOW}: e-mail first (organizations' providers), then ${fallback}; no password page`);
+}
+
+const formsOf = (steps: Execution[]) => steps.find((e) => e.level === 0 && e.authenticationFlow && /forms$/.test(e.displayName ?? ''));
+
+/** The executions inside a level-0 subflow: those after it, deeper, until the next level-0 step. */
+function childrenOf(steps: Execution[], parent: Execution): Execution[] {
+  const out: Execution[] = [];
+  for (const e of steps.slice(steps.findIndex((s) => s.id === parent.id) + 1)) {
+    if (e.level === 0) break;
+    if (e.level === 1) out.push(e);
+  }
+  return out;
+}
+
+async function browserFlowFits(admin: Admin, R: string, path: (alias: string) => string, fallback: string): Promise<boolean> {
+  const steps = await admin.call<Execution[]>('GET', path(BROWSER_FLOW));
+  const forms = formsOf(steps);
+  const inside = forms ? childrenOf(steps, forms) : [];
+  if (!steps.some((e) => e.providerId === 'organization') || steps.some((e) => e.providerId === 'auth-username-password-form')) return false;
+  const step = inside.length === 1 ? inside[0] : undefined;
+  if (step?.providerId !== 'identity-provider-redirector' || step.requirement !== 'REQUIRED' || !step.authenticationConfig) return false;
+  const config = await admin.call<{ config?: Record<string, string> }>('GET', `${R}/authentication/config/${step.authenticationConfig}`);
+  return config.config?.defaultProvider === fallback;
 }

@@ -95,12 +95,21 @@ Agent zaproszenia nie przyjmie. W dzienniku są `invitation_created`, `invitatio
 ścieżką konsoli Keycloak. Konsola i linki zaproszeń działają więc lokalnie albo przez tunel, dopóki hosting nie
 dostanie dla nich osobnej domeny.
 
+### Strona logowania bez hasła (DI1)
+
+Osoby nie mają haseł, więc realm `suite` nie pokazuje formularza hasła. `configure` ustawia przepływ przeglądarki
+`suite browser`, kopię wbudowanego `browser`: zostaje sesja (ciasteczko), `kc_idp_hint` i strona „najpierw e-mail”
+organizacji z przyciskiem Google; w miejscu formularza hasła i drugiego składnika jest przekierowanie do Google. Adres
+e-mail wpisany na pierwszej stronie prowadzi więc dalej do Google, nie do hasła, którego nikt nie ma. Bez
+skonfigurowanego Google (`GOOGLE_CLIENT_ID`/`_SECRET`) przepływ nie jest zakładany. Logowania agentów
+(`private_key_jwt`) i testów (`password` grant) to nie dotyczy.
+
 ### Logowanie przez dostawcę organizacji (AC1b.2)
 
 Strona **Sign-in** ([plan](docs/plan-admin-console-ac1b.md)): admin organizacji podaje swojego dostawcę OpenID Connect,
 czyli wystawcę, identyfikator i sekret klienta, i wybiera jedną z domen organizacji. Konsola tworzy w Keycloaku
 dostawcę `org-<alias>`, powiązanego z organizacją i tą domeną. Przy logowaniu najpierw po nazwie osoby z tej domeny
-trafiają do niego. Dostawca jest ustawiony tak:
+trafiają do niego (na Keycloak 26.4 jeszcze nie: „Niesprawdzone” niżej). Dostawca jest ustawiony tak:
 - `trustEmail: false`;
 - pierwsze logowanie przepływem `first broker login - create only`, który tylko tworzy nowe konto i czyni je
   członkiem organizacji, a nigdy nie łączy z istniejącym. Przepływ zakłada `configure`;
@@ -230,9 +239,11 @@ Usługa czyta wystawcę pod `https://SERVICE_DOMAIN`, a w sieci compose ta nazwa
 
 - Logowanie przez prawdziwe konto Google: wymaga klienta OAuth właściciela; sprawdzone tylko, że dostawca
   `google` jest skonfigurowany i strona logowania `di-release` pokazuje przycisk Google.
-- Strona logowania nadal ma formularz nazwy i hasła (osoby nie mają haseł, więc nie da się nim zalogować);
-  ukrycie formularza albo logowanie „najpierw e-mail” z przekierowaniem do dostawcy organizacji — osobny krok.
-- Powiązanie dostawcy tożsamości z organizacją (przekierowanie po domenie e-mail) i dołączanie osoby do
-  organizacji po domenie `hd` z Google: do zrobienia razem z AC1.
+- Przekierowanie po domenie e-mail do dostawcy organizacji (AC1b.2): dostawca jest powiązany z organizacją i domeną,
+  ale na Keycloak 26.4 adres z tej domeny po stronie „najpierw e-mail” nie trafia do niego — także na domyślnym
+  przepływie Keycloak (tam: formularz hasła) i z domeną oznaczoną jako zweryfikowana (sprawdzone 2026-11-30 w
+  `test/keycloak.test.ts`). Dziś idzie do Google; osoba z firmy z własnym dostawcą wchodzi przyciskiem jej dostawcy
+  albo przez `kc_idp_hint=org-<alias>`. Do zbadania. Dołączanie osoby do organizacji po domenie `hd` z Google: razem
+  z AC1.
 - Certyfikat z Let's Encrypt i logowanie osoby przez przeglądarkę na maszynie z prawdziwą domeną: próba generalna
   (wyżej) szła z certyfikatem lokalnym i bez klienta Google.

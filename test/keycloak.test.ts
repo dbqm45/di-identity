@@ -8,7 +8,7 @@ import { memoryEventStore } from '../src/events/store.ts';
 import { loadVocabulary } from '../src/events/envelope.ts';
 import { peopleRoutes } from '../src/people-api.ts';
 import { createAgent, createOrganization, disableOrganizationAgents, listAgents, organizationByAlias, setAgentEnabled } from '../src/keycloak/agents.ts';
-import { configure, loadSuite, CREATE_ONLY_FLOW } from '../src/keycloak/configure.ts';
+import { configure, loadSuite, BROWSER_FLOW, CREATE_ONLY_FLOW } from '../src/keycloak/configure.ts';
 import { getOrgProvider, removeOrgProvider, SAML_PROFILE, setOrgProvider, setOrgSamlProvider } from '../src/keycloak/org-provider.ts';
 import { addMember, grantRole, lookupByEmail, lookupBySub, revokeRole } from '../src/keycloak/people.ts';
 import { clientSecrets, secretVariable } from '../src/keycloak/secrets.ts';
@@ -41,6 +41,27 @@ const agentToken = (clientId: string, key: KeyObject, kid: string) =>
     client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
     client_assertion: agentAssertion(clientId, key, kid),
   });
+
+/**
+ * Where the browser sign-in goes for an e-mail (DI1: no password page): the provider alias of the broker redirect after
+ * the e-mail-first page, or `password` when Keycloak shows a password form instead.
+ */
+async function signInGoesTo(email: string): Promise<string> {
+  const auth = new URL(`${issuer}/protocol/openid-connect/auth`);
+  auth.search = new URLSearchParams({
+    client_id: 'di-decision-mcp', response_type: 'code', scope: 'openid', redirect_uri: 'http://127.0.0.1:33418/callback',
+    code_challenge_method: 'S256', code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+  }).toString();
+  const page = await fetch(auth);
+  const html = await page.text();
+  const action = /action="([^"]+)"/.exec(html)?.[1]?.replaceAll('&amp;', '&');
+  assert.ok(action && /name="username"/.test(html) && !/name="password"/.test(html), 'the first page asks only for the e-mail');
+  const cookie = page.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const next = await fetch(action, { method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams({ username: email }) });
+  const broker = /\/broker\/([^/]+)\/login/.exec(next.headers.get('location') ?? '')?.[1];
+  if (broker) return broker;
+  return /name="password"/.test(await next.text()) ? 'password' : `status ${next.status}`;
+}
 
 /** Redirect addresses of a product client in the shared realm `suite`, or null when that realm does not exist yet. */
 async function sharedRedirects(clientId: string): Promise<string[] | null> {
@@ -295,6 +316,15 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     await setOrgProvider(service, { ...input, clientSecret: 'test-only-secret' });
     assert.equal((await getOrgProvider(service, suite.realm, run))?.kind, 'oidc');
     await assert.rejects(setOrgProvider(service, { ...input, domain: 'not-theirs.test' }), /domain/);
+
+    // No password page (DI1): after the e-mail-first page an e-mail goes to Google, never to a password form.
+    // An e-mail of the organization's domain should go to its own provider, but on Keycloak 26.4 it does not, also with
+    // Keycloak's own browser flow (there: the password form) and with the domain verified (checked 2026-11-30); open
+    // in README.md "Niesprawdzone".
+    const realm = await admin.call<{ browserFlow: string }>('GET', R);
+    assert.equal(realm.browserFlow, BROWSER_FLOW);
+    assert.equal(await signInGoesTo('jan@elsewhere.test'), 'google');
+    assert.notEqual(await signInGoesTo(`ola@${run}.test`), 'password');
 
     assert.equal(await removeOrgProvider(service, suite.realm, run), true);
     assert.equal(await getOrgProvider(service, suite.realm, run), null);
