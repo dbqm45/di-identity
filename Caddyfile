@@ -1,16 +1,22 @@
-# TLS certificate from Let's Encrypt for SERVICE_DOMAIN. Public: the suite realm (sign-in, tokens, keys) and the
-# di-identity API. Not public: the Keycloak admin console and admin API, and the master realm; administer through the
-# internal address (docker compose run --rm admin …) or an SSH tunnel.
+# TLS certificate from Let's Encrypt for SERVICE_DOMAIN. Public: the suite realm (sign-in, tokens, keys), the
+# di-identity API and its Admin Console. Not public: the Keycloak admin console and admin API, and the master realm;
+# administer through the internal address (docker compose run --rm admin …) or an SSH tunnel.
+#
+# Every rule is a `handle` block: Caddy runs `handle` before `respond` whatever the order in this file, so a
+# `respond` next to a catch-all `handle` never answers (test/deploy.test.ts).
 {$SERVICE_DOMAIN} {
-	@blocked path /admin /admin/* /realms/master /realms/master/*
-	respond @blocked 404
+	# The service: /health, /api/* and the Admin Console at /admin. Keycloak's own admin console and admin API live
+	# under /admin too (/admin/master/console, /admin/realms/…); sending all of /admin here means they answer 404.
+	@app path /health /api/* /admin /admin/*
+	handle @app {
+		reverse_proxy app:3000
+	}
 
-	handle /api/* {
-		reverse_proxy app:3000
+	@master path /realms/master /realms/master/*
+	handle @master {
+		respond 404
 	}
-	handle /health {
-		reverse_proxy app:3000
-	}
+
 	handle {
 		reverse_proxy keycloak:8080
 	}
