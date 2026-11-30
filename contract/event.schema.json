@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dbqm45/pdi/contract/event.schema.json",
-  "title": "Zdarzenie (kontrakt suity 0.16.0)",
+  "title": "Zdarzenie (kontrakt suity 0.27.0)",
   "description": "Koperta zdarzenia wymienianego między pdi, tf, ci_for_sdlc i ShipScope; treść (payload) zależy od typu.",
   "type": "object",
   "additionalProperties": false,
@@ -462,6 +462,114 @@
               "minimum": 0
             }
           }
+        },
+        "reversibility": {
+          "type": "string",
+          "enum": [
+            "local",
+            "broad",
+            "one_way"
+          ],
+          "description": "Odwracalność decyzji (0.19.0, N2; plan budowy suity §3b): `local` — łatwa do cofnięcia, dotyczy jednego miejsca, agent może zdecydować i zapisać; `broad` — łatwa do cofnięcia, ale szeroka, agent proponuje, człowiek akceptuje; `one_way` — trudna do cofnięcia (wydanie na PROD, model danych i migracja, uprawnienia, publiczny kontrakt API, koszt), rozstrzyga decydent przed pracą, która od niej zależy. `local` i `broad` to „łatwa do cofnięcia” z §3b, `one_way` — „trudna”."
+        },
+        "closes_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "description": "Termin zamknięcia pytania (0.19.0, N2; §3b pkt 5), UTC. Brak = termin z operating modelu odbiorcy (OM1 w pdi). Pytanie wygasa, decyzja nie."
+        },
+        "default_option": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Opcja domyślna po terminie (0.19.0, N2; §3b pkt 6): przy decyzji łatwej do cofnięcia obowiązuje po `closes_at` bez dodatkowego kroku, jako decyzja tymczasowa (`provisional`); przy `one_way` decydent musi ją potwierdzić."
+        },
+        "asked": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/actor"
+          },
+          "description": "Pytani o zdanie (0.19.0, N2; §3b pkt 2–3): 2–4 wskazane osoby (albo agenci), które dostają powiadomienie z terminem. Doradzają; decyduje decydent. Reszta zespołu nie jest tu wymieniana."
+        },
+        "risk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "level"
+          ],
+          "description": "Ocena ryzyka zmiany (0.20.0, DV2; plan budowy suity §3d): deterministyczna, bez modelu (`tf risk` w fabryce). Doradcza — nie zmienia, przez które bramki przechodzi zmiana; politykę „jaka zmiana, jakie bramki” ustala później operating model (pytanie 12).",
+          "properties": {
+            "level": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "description": "`high`: uwierzytelnianie i uprawnienia, płatności, schemat bazy i migracje, wdrożenie i sekrety, osłabione testy, zmienione specyfikacje; `low`: tylko dokumentacja albo tylko zależności; `medium`: reszta."
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "level",
+                  "category",
+                  "reason"
+                ],
+                "properties": {
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high"
+                    ]
+                  },
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60,
+                    "description": "np. auth, payments, schema, deploy, spec, tests-weakened, evidence-adr"
+                  },
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                }
+              },
+              "description": "Co w zmianie daje ten poziom: obszar, plik i powód."
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Liczba zmienionych plików, z których policzono ocenę."
+            },
+            "base": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Gałąź albo commit, względem którego liczono różnicę."
+            }
+          }
+        },
+        "artifact_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Skrót SHA-256 treści artefaktu w chwili prośby (0.21.0), liczony z końcami linii zamienionymi na LF (CRLF → LF; od 0.21.1 opisane wprost), żeby kopia robocza w Windows i plik w gicie dawały ten sam skrót. Zgoda człowieka dotyczy tej wersji; odbiorca odrzuca zgodę, gdy artefakt zmienił się po wysłaniu prośby."
+        },
+        "artifact_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$",
+          "description": "Commit, z którego wysłano artefakt (0.21.0)."
         }
       }
     },
@@ -499,6 +607,11 @@
         },
         "note": {
           "type": "string"
+        },
+        "artifact_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Skrót artefaktu, który człowiek zatwierdził (0.21.0, z `gate.requested`); nadawca przed następną fazą porównuje go z bieżącym artefaktem."
         }
       }
     },
@@ -807,6 +920,34 @@
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$",
           "description": "PRB"
+        },
+        "reversibility": {
+          "type": "string",
+          "enum": [
+            "local",
+            "broad",
+            "one_way"
+          ],
+          "description": "Odwracalność decyzji (0.19.0, N2; plan budowy suity §3b): `local` — łatwa do cofnięcia, dotyczy jednego miejsca, agent może zdecydować i zapisać; `broad` — łatwa do cofnięcia, ale szeroka, agent proponuje, człowiek akceptuje; `one_way` — trudna do cofnięcia (wydanie na PROD, model danych i migracja, uprawnienia, publiczny kontrakt API, koszt), rozstrzyga decydent przed pracą, która od niej zależy. `local` i `broad` to „łatwa do cofnięcia” z §3b, `one_way` — „trudna”."
+        },
+        "closes_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "description": "Termin zamknięcia pytania (0.19.0, N2; §3b pkt 5), UTC. Brak = termin z operating modelu odbiorcy (OM1 w pdi). Pytanie wygasa, decyzja nie."
+        },
+        "default_option": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Opcja domyślna po terminie (0.19.0, N2; §3b pkt 6): przy decyzji łatwej do cofnięcia obowiązuje po `closes_at` bez dodatkowego kroku, jako decyzja tymczasowa (`provisional`); przy `one_way` decydent musi ją potwierdzić."
+        },
+        "asked": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/actor"
+          },
+          "description": "Pytani o zdanie (0.19.0, N2; §3b pkt 2–3): 2–4 wskazane osoby (albo agenci), które dostają powiadomienie z terminem. Doradzają; decyduje decydent. Reszta zespołu nie jest tu wymieniana."
         }
       },
       "allOf": [
@@ -1061,6 +1202,116 @@
           "type": "string",
           "minLength": 1
         },
+        "decided_by_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Stały identyfikator osoby, która zdecydowała: `sub` z tożsamości suity (DI Identity, ADR 17). `decided_by` zostaje nazwą do wyświetlenia. Brak przy decyzji automatu i przy decyzjach sprzed 0.25.0."
+        },
+        "consulted": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "option",
+              "reason"
+            ],
+            "properties": {
+              "person_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "`sub` osoby z tożsamości suity (DI Identity), gdy jest."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "option": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Wybrana opcja (wynik pozycji albo `talk_live`); null, gdy osoba nie odpowiedziała do zamknięcia."
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "Jedno zdanie uzasadnienia; null bez odpowiedzi."
+              }
+            }
+          },
+          "description": "Kogo zapytano o zdanie przed decyzją (0.26.0, DI Team T4 „Ask team”) i co odpowiedział; wszyscy zapytani, także ci bez odpowiedzi. Zespół doradza: decyduje `decided_by`. Brak, gdy nikogo nie pytano."
+        },
+        "escalation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "by_name",
+            "to_name",
+            "reason",
+            "at"
+          ],
+          "properties": {
+            "by_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "`sub` osoby, która eskalowała (DI Identity), gdy jest."
+            },
+            "by_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Kto eskalował: decydent, który przekazał sprawę."
+            },
+            "to_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "`sub` osoby, do której eskalowano (DI Identity), gdy jest."
+            },
+            "to_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Do kogo eskalowano: osoba, która od tej chwili decydowała o sprawie."
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Dlaczego sprawa wyszła poza zespół albo ponad niego."
+            },
+            "at": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "description": "Kiedy eskalowano, UTC."
+            },
+            "returned_at": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "description": "Kiedy adresat oddał sprawę eskalującemu, UTC; wtedy decydował znów eskalujący. Brak, gdy nie oddano."
+            },
+            "return_note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Notatka adresata przy oddaniu sprawy."
+            }
+          },
+          "description": "Eskalacja sprawy przed decyzją (0.27.0, DI Team T7 „Escalate”, OM2 w pdi): kto przekazał decyzję o tej jednej sprawie, komu i dlaczego. Od eskalacji decyduje adresat, chyba że oddał sprawę (`returned_at`). Brak, gdy nie eskalowano."
+        },
         "drafted_by": {
           "type": "string",
           "enum": [
@@ -1148,6 +1399,49 @@
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$",
           "description": "PRB"
+        },
+        "reversibility": {
+          "type": "string",
+          "enum": [
+            "local",
+            "broad",
+            "one_way"
+          ],
+          "description": "Odwracalność decyzji (0.19.0, N2; plan budowy suity §3b): `local` — łatwa do cofnięcia, dotyczy jednego miejsca, agent może zdecydować i zapisać; `broad` — łatwa do cofnięcia, ale szeroka, agent proponuje, człowiek akceptuje; `one_way` — trudna do cofnięcia (wydanie na PROD, model danych i migracja, uprawnienia, publiczny kontrakt API, koszt), rozstrzyga decydent przed pracą, która od niej zależy. `local` i `broad` to „łatwa do cofnięcia” z §3b, `one_way` — „trudna”."
+        },
+        "provisional": {
+          "type": "boolean",
+          "description": "Decyzja tymczasowa (0.19.0, N2): przyjęta bez decydenta — opcja rekomendowana, z którą agent idzie dalej, albo opcja domyślna po terminie pytania — do potwierdzenia albo zastąpienia przez decydenta. Tylko dla decyzji łatwej do cofnięcia: przy `reversibility: one_way` niedozwolona."
+        },
+        "applies_to": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "Czego dotyczy decyzja (0.22.0): wzorce ścieżek w repo projektu decyzji i/lub nazwy komponentów. Agent przed zmianą pyta rejestr o przyjęte decyzje, których `applies_to` pasuje do plików, które zmiana rusza; reguła PR może wskazać decyzje, których obszar zmienia PR. Brak pola = decyzja nie jest przypięta do plików. Dopasowanie wzorca: decision-record.md §4a, przypadki: fixtures/applies-to/cases.json.",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "description": "Wzorce ścieżek względem korzenia repo, separator `/`: `*` — dowolne znaki w jednym segmencie, `?` — jeden znak, `**` jako cały segment — zero lub więcej segmentów; wzorzec pasuje do pliku albo do katalogu, w którym plik leży (`services/document-processing` obejmuje wszystko pod nim). Wielkość liter ma znaczenie. Bez wiodącego `/` i `./`, bez segmentów `.` i `..`, bez `\\`.",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\\\]+$"
+              }
+            },
+            "components": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "description": "Nazwy komponentów (usług, modułów) w tym samym kształcie co `project`, np. `document-processing`; pasują, gdy nazwa jest równa.",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+              }
+            }
+          }
         }
       },
       "not": {
@@ -1155,7 +1449,33 @@
           "automation",
           "draft_edited"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provisional": {
+                "const": true
+              }
+            },
+            "required": [
+              "provisional"
+            ]
+          },
+          "then": {
+            "not": {
+              "properties": {
+                "reversibility": {
+                  "const": "one_way"
+                }
+              },
+              "required": [
+                "reversibility"
+              ]
+            }
+          }
+        }
+      ]
     },
     "actor": {
       "type": "object",
@@ -1164,7 +1484,7 @@
         "name",
         "kind"
       ],
-      "description": "Kto uruchomił przebieg (0.15.0, DI Team: pole „Started by”). Inna osoba niż ta, która decyduje na bramce (`decided_by`).",
+      "description": "Kto uruchomił przebieg (0.15.0, DI Team: pole „Started by”). Inna osoba niż ta, która decyduje na bramce (`decided_by`). Od 0.18.0 także agent (DI4): wtedy `id` i `owner` są wymagane.",
       "properties": {
         "name": {
           "type": "string",
@@ -1180,11 +1500,37 @@
           "type": "string",
           "enum": [
             "human",
-            "automation"
+            "automation",
+            "agent"
           ],
-          "description": "`automation`: przebieg uruchomił harmonogram albo inny automat, nie człowiek."
+          "description": "`automation`: przebieg uruchomił harmonogram albo inny automat, nie człowiek; `agent` (0.18.0): agent z kontem w usłudze tożsamości suity (DI4), np. persona fabryki uruchamiająca kolejny przebieg."
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dla `kind: agent` (0.18.0): `sub` człowieka odpowiedzialnego za agenta w usłudze tożsamości suity (DI4)."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "agent"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "id",
+              "owner"
+            ]
+          }
+        }
+      ]
     },
     "pr_review": {
       "type": "object",
@@ -1284,6 +1630,11 @@
           "type": "string",
           "minLength": 1,
           "description": "Persona albo agent, który pracuje (np. nazwa persony fabryki)."
+        },
+        "agent_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identyfikator agenta (`sub` jego konta) w usłudze tożsamości suity (0.18.0, DI4), gdy agent ma konto; `agent` zostaje nazwą persony do wyświetlenia."
         },
         "repo": {
           "type": "string",

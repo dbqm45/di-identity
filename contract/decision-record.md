@@ -1,6 +1,6 @@
 # Decision Record — specyfikacja pliku decyzji
 
-**Wersja:** kontrakt 0.16.0 (format od 0.14.0, pochodzenie od 0.16.0) · **Decyzje:** DR1–DR4 ([`docs/decyzje.md`](https://github.com/dbqm45/pdi/blob/main/docs/decyzje.md)) · **Schemat:**
+**Wersja:** kontrakt 0.27.0 (format od 0.14.0, pochodzenie od 0.16.0, odwracalność od 0.19.0, `applies_to` od 0.22.0, `consulted` od 0.26.0, `escalation` od 0.27.0) · **Decyzje:** DR1–DR4 ([`docs/decyzje.md`](https://github.com/dbqm45/pdi/blob/main/docs/decyzje.md)) · **Schemat:**
 [`decision.schema.json`](decision.schema.json) · **Walidator:** `pdi-validate` ·
 **Uzasadnienie i porównanie z MADR:** [`docs/propozycja-decision-record.md`](https://github.com/dbqm45/pdi/blob/main/docs/propozycja-decision-record.md)
 
@@ -40,7 +40,38 @@ Poza znacznikiem nagłówek musi przejść [`decision.schema.json`](decision.sch
 `contract_version`. Wymagane: `id`, `statement`, `why`, `decided_at`, `decided_by`, `kind`, `source`, `status`,
 `drafted_by`. Opisy pól: [dokument 14 §4.1](https://github.com/dbqm45/pdi/blob/main/docs/14-pdi-standalone.md#41-schemat-decyzji-contractdecisionschemajson)
 i opisy w schemacie; od 0.14.0 także `consequences` (skutki `good` / `bad` / `neutral`) i `confirmation` (`how`,
-`kind`, `ref`: jak sprawdzić, że decyzję wykonano).
+`kind`, `ref`: jak sprawdzić, że decyzję wykonano). Od 0.19.0 opcjonalnie `reversibility` (`local`, `broad`, `one_way`) i `provisional` (decyzja tymczasowa, do
+potwierdzenia przez decydenta; nie przy `one_way`). Od 0.22.0 opcjonalnie `applies_to` (§4a).
+Od 0.25.0 opcjonalnie `decided_by_id`: `sub` osoby z tożsamości suity (DI Identity); `decided_by` zostaje nazwą
+do wyświetlenia. Brak przy decyzji automatu i w decyzjach zapisanych przed 0.25.0.
+
+Od 0.26.0 opcjonalnie `consulted`: kogo decydent zapytał o zdanie przed decyzją („Ask team”, DI Team T4) i co
+każdy odpowiedział (`person_id`, `name`, `option`, `reason`; `option` i `reason` są `null`, gdy ktoś nie odpowiedział
+do zamknięcia). Zapytani doradzają; decyzję podejmuje i podpisuje `decided_by`. Brak pola znaczy, że nikogo nie pytano.
+
+Od 0.27.0 opcjonalnie `escalation`: decydent przekazał decyzję o tej jednej sprawie innej osobie („Escalate”, DI Team
+T7; OM2 w pdi). Pola: kto eskalował (`by_id`, `by_name`), do kogo (`to_id`, `to_name`), dlaczego (`reason`) i kiedy
+(`at`). Inaczej niż przy `consulted` zmienia się decydent: decyzję podejmuje i podpisuje adresat, więc `decided_by`
+to zwykle `to_name`. Gdy adresat oddał sprawę, są też `returned_at` i `return_note`, a decyduje znów eskalujący. Brak
+pola znaczy, że nie eskalowano.
+
+## 4a. Czego dotyczy decyzja (`applies_to`)
+
+`applies_to` przypina decyzję do miejsc w kodzie: `paths` (wzorce ścieżek) i/lub `components` (nazwy komponentów
+w kształcie `project`). Odbiorca, który pyta o decyzje dla zbioru plików, zwraca te, w których co najmniej jeden
+wzorzec pasuje do co najmniej jednej ścieżki albo jedna z nazw komponentów jest równa podanej. Wzorzec:
+
+- jest względny wobec korzenia repo projektu decyzji (`project`, `origin.scope`) i zakotwiczony w nim: `docs` nie
+  pasuje do `src/docs/a.md`; dopasowanie w dowolnym miejscu daje `**/docs/**`;
+- separatorem segmentów jest `/`; `*` to dowolne znaki w jednym segmencie, `?` — jeden znak, `**` jako cały
+  segment — zero lub więcej segmentów; innych znaków specjalnych nie ma (`[`, `{` to zwykłe znaki);
+- pasuje do pliku i do katalogu, w którym plik leży: `services/document-processing` obejmuje
+  `services/document-processing/api/handler.py` (to samo co `services/document-processing/**`);
+- rozróżnia wielkość liter; nie zaczyna się od `/` ani `./`, nie ma segmentów `.` i `..` ani znaku `\`.
+
+Ścieżkę pliku przed dopasowaniem odbiorca zapisuje z `/` zamiast `\` i bez wiodącego `./`. Przypadki, które każda
+implementacja musi spełnić: [`fixtures/applies-to/cases.json`](fixtures/applies-to/cases.json); implementacja
+wzorcowa: `applies_to_match` w `tools/check_contract.py`.
 
 ## 5. Identyfikator i nazwa pliku
 
@@ -61,8 +92,10 @@ i opisy w schemacie; od 0.14.0 także `consequences` (skutki `good` / `bad` / `n
 - `status: superseded` wtedy i tylko wtedy, gdy jest `superseded_by`.
 - Łańcuch musi być spójny w obie strony: jeśli A ma `superseded_by: B`, to B ma `supersedes: A`, i odwrotnie.
 - Treści zastąpionej decyzji się nie zmienia; zmieniają się tylko `status` i `superseded_by`.
-- `status: reverted` jest w schemacie, ale jego znaczenie nie jest jeszcze opisane w kontrakcie, a rejestr pdi go
-  nie nadaje; do czasu opisu aplikacje nie powinny go zapisywać.
+- Decyzji nie cofa się zmianą statusu. Decyzję wycofaną bez innej w jej miejsce (np. usunięto moduł, którego
+  dotyczyła) zapisuje się jako nową decyzję, która ją zastępuje: ustalenie „wycofujemy DEC-n”, uzasadnienie, kto
+  i kiedy. Stara dostaje `superseded`, jak przy każdym zastąpieniu. Status `reverted` był w schemacie do 0.22.0 bez
+  opisanego znaczenia i nikt go nie nadawał; od 0.23.0 go nie ma.
 
 ## 8. Pochodzenie i publikowanie w suicie (od 0.16.0)
 
@@ -122,7 +155,7 @@ plan: [`docs/plan-eksport-madr.md`](https://github.com/dbqm45/pdi/blob/main/docs
 ---
 record: decision
 schema: https://github.com/dbqm45/pdi/contract/decision.schema.json
-contract_version: 0.16.0
+contract_version: 0.27.0
 id: DEC-0041
 statement: Bulk konfiguracja ładowarek zaczyna od zmiany taryfy.
 why: Najczęstsza operacja w zgłoszeniach; restart i firmware mają inne ryzyka.
@@ -135,6 +168,9 @@ drafted_by: ai
 draft_edited: false
 source:
   kind: manual
+applies_to:
+  paths:
+  - services/charger-config/**
 consequences:
 - text: Operator zmienia taryfę na wielu ładowarkach naraz zamiast po jednej.
   effect: good
