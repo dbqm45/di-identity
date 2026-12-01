@@ -1,4 +1,5 @@
 import type { Application } from './apps.ts';
+import { connectedSeveralTimes, stateKey, writeExceptions, type ConnectionState, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 
@@ -17,12 +18,14 @@ td,th{border-bottom:1px solid #e5e9ef;padding:8px;text-align:left;vertical-align
 .role{display:inline-block;margin:2px 4px 2px 0;padding:1px 6px;border-radius:4px;background:#eef2ff}
 .muted{color:#5b6573}.error{color:#a3261b}button{cursor:pointer}
 section.app{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 12px;margin:14px 0}
-section.app h2{margin:12px 0 4px}section.app h3{margin:12px 0 4px;font-size:15px}section.app table{width:auto;min-width:320px}`;
+section.app h2{margin:12px 0 4px}section.app h3{margin:12px 0 4px;font-size:15px}section.app table{width:auto;min-width:320px}
+section.tool table{width:100%}.cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+.card{flex:1 1 280px;background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 8px}.card h2{margin:10px 0 4px;font-size:16px}`;
 
 interface PageContext {
   session: AdminSession;
   org: string;
-  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'log';
+  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'log';
 }
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
@@ -36,7 +39,7 @@ export function page(ctx: PageContext, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin Console · ${escape(ctx.org)}</title><style>${STYLE}</style></head><body>
 <header><strong>DI Admin Console</strong><span>${escape(ctx.org)}${orgs}</span>
-<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('log', 'Change log')}</nav>
+<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('connections', 'Connections')}${link('log', 'Change log')}</nav>
 <span class="muted">${escape(ctx.session.name)}</span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit">Sign out</button></form></header>
 <main>${body}</main></body></html>`;
@@ -174,6 +177,74 @@ ${a.description ? `<p>${escape(a.description)}</p>` : ''}<p>${settings}</p>
 <p>The suite's applications that sign people in through DI Identity, the roles people and agents of ${escape(org)} hold in each, and the connections between applications that go through DI Identity. People get roles on the <a href="/admin/o/${escape(org)}/people">People</a> page.</p>
 <p class="muted">Signing secrets, tokens and the state of each application's connections (GitHub, Jira, Slack, pdi and others) are managed in the application itself: open its settings.</p>
 ${partial}${cards.join('\n') || '<p class="muted">No applications.</p>'}`;
+}
+
+const times = (n: number) => (n === 2 ? 'twice' : `${n} times`);
+const names = (list: string[]) => (list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+/** The "Manage in …" cell of a Connections row: only a link from configuration, else plain text where to change it. */
+function manageCell(use: ToolView['uses'][number]): string {
+  const m = use.manage;
+  const where = use.where ? ` <span class="muted">${escape(use.where)}</span>` : '';
+  // The row's own place wins over the application's general note (ShipScope: open the workspace, then Settings).
+  const note = !use.where && (m.kind === 'link' || m.kind === 'unset') && m.note ? ` <span class="muted">${escape(m.note)}</span>` : '';
+  if (m.kind === 'link') return `<a href="${escape(m.url)}" rel="noopener noreferrer">Manage in ${escape(use.appName)}</a>${where}${note}`;
+  if (m.kind === 'unset') return `<span class="muted">Address not configured (${escape(m.variable)}).</span>${where}${note}`;
+  if (m.kind === 'none') return `<span class="muted">${escape(m.note)}</span>`;
+  return '<span class="muted">This console.</span>';
+}
+
+// Step 1b renders what each application reports; in step 1 every state is unknown.
+const stateCell = (state: ConnectionState = { kind: 'unknown' }): string => (state.kind === 'unknown' ? '<span class="muted">State not reported yet</span>' : '');
+
+/**
+ * The external tools the suite's applications connect to (docs/plan-admin-console-connections.md, step 1): one section
+ * per tool with the applications that use it, what for, the access, the state each application reports (none yet) and
+ * where to change it in the application. The summary is derived from the catalogue. Read only; nothing is stored.
+ */
+export function connectionsBody(org: string, tools: ToolView[], states: Record<string, ConnectionState>): string {
+  const several = connectedSeveralTimes(tools);
+  const exceptions = writeExceptions(tools);
+  const uses = tools.reduce((n, t) => n + t.uses.length, 0);
+  const unavailable = tools.filter((t) => !t.uses.length);
+  // The example: a tool several applications only read (Jira today), the connection an admin most expects to be shared.
+  const example = several.find((t) => t.uses.every((u) => u.access === 'read')) ?? several[0];
+  const exampleApps = example ? [...new Set(example.uses.map((u) => u.appName))] : [];
+  const exampleText = example && exampleApps.length > 1
+    ? ` Connecting ${escape(example.name)} in ${escape(exampleApps[0])} does not connect it in ${escape(exampleApps[1])}.`
+    : '';
+  const cards = [
+    ...several.map((t) => {
+      const apps = [...new Set(t.uses.map((u) => u.appName))];
+      return `<section class="card" data-summary="several:${escape(t.id)}"><h2>${escape(t.name)} connected ${times(apps.length)}</h2>
+<p>${escape(names(apps))} each hold their own connection: ${apps.length} consents to renew and ${apps.length} places to revoke.</p></section>`;
+    }),
+    `<section class="card" data-summary="access"><h2>Access: read-only, ${count(exceptions.length, 'exception', 'exceptions')}</h2>${
+      exceptions.length
+        ? `<ul>${exceptions.map(({ tool, use }) => `<li>${escape(use.appName)} on ${escape(tool.name)}: ${escape(use.writes ?? 'writes')}.</li>`).join('')}</ul>`
+        : `<p>Every one of the ${count(uses, 'connection', 'connections')} only reads.</p>`
+    }</section>`,
+    ...(unavailable.length
+      ? [`<section class="card" data-summary="unavailable"><h2>Not available: ${escape(names(unavailable.map((t) => t.name)))}</h2><p>No application of the suite reads ${unavailable.length === 1 ? 'it' : 'them'} yet.</p></section>`]
+      : []),
+  ];
+  const sections = tools.map((t) => {
+    if (!t.uses.length) {
+      return `<section class="app tool" data-tool="${escape(t.id)}"><h2>${escape(t.name)} <span class="muted">Not available</span></h2>
+<p class="muted">No application of the suite reads ${escape(t.name)} yet.</p></section>`;
+    }
+    const rows = t.uses.map((u) => {
+      const access = u.access === 'write' ? `<strong class="error">Read and write</strong><br><span class="muted">${escape(u.writes ?? '')}</span>` : 'Read-only';
+      return `<tr data-use="${escape(stateKey(u.app, t.id))}"><td>${escape(u.appName)}</td><td>${escape(u.purpose)}<br><span class="muted">${escape(u.how)}</span></td><td>${access}</td><td>${stateCell(states[stateKey(u.app, t.id)])}</td><td>${manageCell(u)}</td></tr>`;
+    }).join('');
+    return `<section class="app tool" data-tool="${escape(t.id)}"><h2>${escape(t.name)}</h2>
+<table><thead><tr><th>Application</th><th>Used for</th><th>Access</th><th>State</th><th>Where to change it</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+  });
+  return `<h1>Connections</h1>
+<p>Each application owns its connections to external tools and works on its own, also outside the suite.${exampleText} This page shows where each tool is connected for ${escape(org)} and opens the place in the application to change it. Access is read-only except where a row says otherwise.</p>
+<p class="muted">The console stores no token or connection of any application. Who connected, the last fetch and the scope will come from each application; until then every row says the state is not reported yet. The suite's applications themselves are on the <a href="/admin/o/${escape(org)}/apps">Applications</a> page.</p>
+<div class="cards">${cards.join('\n')}</div>
+${sections.join('\n')}`;
 }
 
 /** What the invited person sees after joining. */

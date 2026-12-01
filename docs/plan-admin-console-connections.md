@@ -1,6 +1,7 @@
 # Admin Console: Connections — plan
 
-Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); krok 1 w budowie. Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
+Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); krok 1 (strona po stronie konsoli) zrobiony, krok 1b (stan od
+aplikacji) do zrobienia. Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
 „Connections” w menu konsoli (projekt „DI Suite — wspólny design v3”, plansza „DI Admin Console: połączone narzędzia”).
 Strona Applications (krok 1 AC2, [plan](plan-admin-console-ac2.md)) pokazuje aplikacje suity; Connections pokazuje
 **narzędzia zewnętrzne**, z których te aplikacje czytają.
@@ -42,6 +43,32 @@ Jak Applications: strona tylko do odczytu, `GET /admin/o/:org/connections`, pozy
   aplikacji: działa tylko z sekretem suity, a bez niego aplikacja nie ma tej trasy i niczego nie traci.
 - Kolejność wdrożenia: konsola (z danymi statycznymi z konfiguracji: które aplikacje czego używają), potem
   odpowiedź DI Release i DI Definition, potem reszta.
+
+### Krok 1 po stronie konsoli (zrobione)
+
+`GET /admin/o/:org/connections`, pozycja „Connections” zaraz po „Applications”, dostęp jak na Applications (sesja
+osoby z `di-admin:admin`, tylko organizacje z jej tokenu, inna: 404; agent nie dostaje sesji). Tylko odczyt: bez
+formularzy poza wylogowaniem, bez wpisów w `admin_events`, bez żadnych żądań wychodzących.
+
+- Katalog stały w kodzie (`TOOLS` w `src/admin/connections.ts`), zgodny z tabelą „Jak jest dziś”. Sekcja na narzędzie,
+  w niej tabela: Application, Used for (do czego i jak się łączy), Access (Read-only albo „Read and write” z tym, co
+  zapisuje), State, Where to change it. Miro: „Not available”.
+- „Manage in <aplikacja>” tylko z `APP_URL_<CLIENT_ID>` i ścieżki ustawień ze strony Applications (`settingsOf()` w
+  `src/admin/apps.ts`): https albo http na localhost. DI Decision (tylko lokalnie, DA4), DI Channels (bez strony
+  ustawień) i DI Agent Factory (bez aplikacji webowej, w CI repozytorium): tekst, gdzie to zmienić.
+- Notka u góry: każda aplikacja ma swoje połączenia i działa sama; podłączenie Jiry w DI Release nie podłącza jej w DI
+  Definition (przykład wybierany z katalogu); dostęp tylko do odczytu poza opisanymi wyjątkami.
+- Karty liczone z katalogu, nie wpisane na sztywno: „Jira connected twice” (i „GitHub connected 3 times”: DI Release,
+  DI Decision i DI Agent Factory łączą się osobno), „Access: read-only, 2 exceptions” (DI Decision na GitHubie, DI
+  Channels w Slacku), „Not available: Miro”.
+- Stan w każdym wierszu: „State not reported yet”. Szew na krok 1b: `ConnectionStateSource` (stany organizacji po
+  kluczu `<aplikacja>:<narzędzie>`), dziś `statesNotReported`.
+
+### Krok 1b (do zrobienia)
+
+Stan od aplikacji: konsola pyta `GET /api/connections/summary` każdej aplikacji z adresu `APP_URL_*`, z podpisem
+`X-DI-Signature`, i pokazuje w kolumnie State to, co aplikacja zgłosi (stan, kto połączył, zakres jako liczby, ostatnie
+pobranie). Najpierw DI Release i DI Definition. Bez odpowiedzi wiersz zostaje „stan nieznany”.
 
 ## Krok 2: „połącz raz” bez odbierania aplikacjom połączeń
 

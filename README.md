@@ -67,7 +67,8 @@ Usługa czyta użytkowników kontem usługowym klienta `di-identity`; role w `re
 
 `/admin` — ekran administratora organizacji klienta ([plan](docs/plan-admin-console.md)): ludzie organizacji z rolami
 w produktach (dodanie po e-mailu osoby, która raz się zalogowała; usunięcie; nadanie i odebranie roli), agenci
-organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikacje suity (AC2, niżej) i dziennik zmian
+organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikacje suity (AC2, niżej), połączone narzędzia
+(Connections, niżej) i dziennik zmian
 (`admin_events`, kto i co zmienił).
 Logowanie przez suitę klientem `di-admin` (kod z PKCE); wchodzi osoba z rolą `di-admin:admin` i widzi tylko
 organizacje ze swojego tokenu; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
@@ -114,6 +115,24 @@ localhost. Inny adres albo jego brak daje napis „Address not configured”. DI
 działa tylko lokalnie (DA4). DI Channels też nie, bo ustawia się go w Slacku. Konsola nie trzyma sekretów ani stanu
 połączeń innych aplikacji: sekrety podpisu, tokeny i stan połączeń zostają w każdej aplikacji, a strona do nich
 odsyła. Nic z tej strony nie trafia do dziennika zmian.
+
+### Połączone narzędzia (Connections, krok 1)
+
+Strona **Connections** (`/admin/o/<organizacja>/connections`, [plan](docs/plan-admin-console-connections.md)), w menu
+zaraz po Applications, z tym samym dostępem i tylko do odczytu. Pokazuje narzędzia zewnętrzne, z których czytają
+aplikacje suity: GitHub, Jira, Confluence, Figma, OpenAPI (SwaggerHub), Slack i Miro („Not available”, bo żadna
+aplikacja go jeszcze nie czyta). Każda aplikacja ma swoje połączenie i działa sama, także poza suitą (DS2), więc
+konsola nic za nią nie przechowuje. Katalog jest stały, w kodzie (`TOOLS` w `src/admin/connections.ts`).
+- Wiersz na aplikację przy narzędziu: do czego go używa i jak się łączy, dostęp (odczyt; wyjątki z zapisem: DI Decision
+  uruchamia przebiegi GitHub Actions, DI Channels pisze w Slacku), stan i miejsce zmiany.
+- Link „Manage in <aplikacja>” powstaje tylko z `APP_URL_<CLIENT_ID>` i ścieżki ustawień ze strony Applications.
+  DI Decision, DI Channels i DI Agent Factory (bez aplikacji webowej) dostają tekst, gdzie to zmienić.
+- Karty podsumowania liczone z katalogu: narzędzie połączone przez kilka aplikacji osobno (Jira dwa razy, GitHub trzy),
+  „Access: read-only, N exceptions” i narzędzia niedostępne.
+- Stan („kto połączył, ostatnie pobranie, zakres”) to na razie „State not reported yet”: konsola nie wysyła żadnych
+  żądań. Krok 1b wypełni go z podpisanych podsumowań aplikacji przez `ConnectionStateSource`.
+
+Nic z tej strony nie trafia do dziennika zmian.
 
 ### Strona logowania bez hasła (DI1)
 

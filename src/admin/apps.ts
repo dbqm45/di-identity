@@ -70,7 +70,8 @@ export function safeBaseUrl(raw: string | undefined): string | null {
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
-function settingsOf(clientId: string, env: NodeJS.ProcessEnv): SettingsLink {
+/** Where an application's own settings are: a link only from APP_URL_<CLIENT_ID> (never from a request). */
+export function settingsOf(clientId: string, env: NodeJS.ProcessEnv): SettingsLink {
   const known = SETTINGS[clientId] ?? { path: '/' };
   if ('self' in known) return { kind: 'self' };
   if ('none' in known) return { kind: 'none', note: known.none };

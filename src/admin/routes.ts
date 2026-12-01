@@ -3,14 +3,16 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { TokenError, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, logBody, refusal } from './pages.ts';
+import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, refusal } from './pages.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
 
 /**
  * The admin console, stage AC1 (docs/plan-admin-console.md): people of the admin's organizations, their product
  * roles, the organizations' agents and the change log; AC1b.1 (docs/plan-admin-console-ac1b.md): invitations by link; AC2 step 1
- * (docs/plan-admin-console-ac2.md): the suite's applications, read only. Sign-in through the suite (client `di-admin`, code flow with
+ * (docs/plan-admin-console-ac2.md): the suite's applications, read only; Connections step 1 (docs/plan-admin-console-connections.md):
+ * the external tools each application connects to, read only. Sign-in through the suite (client `di-admin`, code flow with
  * PKCE); the access token is checked by the template's verifier; only a person with `di-admin:admin` gets in, and
  * only to the organizations in their token. Sessions live in the store (only a SHA-256 of the cookie value); every
  * change needs the form token of the session and this origin, and goes to the log.
@@ -43,6 +45,10 @@ export interface AdminInput {
   products: Record<string, string[]>;
   /** The suite's applications for the Applications page (AC2 step 1), built at start from suite.json and APP_URL_…. */
   applications: Application[];
+  /** The tools the applications connect to, for the Connections page (step 1), built at start from the catalogue and APP_URL_…. */
+  connections: ToolView[];
+  /** The live state of each application's connections; step 1 has none (`statesNotReported`), step 1b asks the applications. */
+  connectionStates?: ConnectionStateSource;
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** A console on localhost: an organization's provider may also be on localhost over http (AC1b.2). */
@@ -207,7 +213,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return reply.redirect(`/admin/o/${found.session.organizations[0]}/people`);
   });
 
-  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
+  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
@@ -223,6 +229,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     }
     if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), found.session.csrf)));
     if (section === 'apps') return html(reply, 200, page(ctx, appsBody(org, input.applications, await input.directory.roleHolders(org))));
+    if (section === 'connections') {
+      return html(reply, 200, page(ctx, connectionsBody(org, input.connections, await (input.connectionStates ?? statesNotReported)(org))));
+    }
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };
   app.get('/admin/o/:org/people', pageFor('people'));
@@ -230,6 +239,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   app.get('/admin/o/:org/sign-in', pageFor('sign-in'));
   app.get('/admin/o/:org/agents', pageFor('agents'));
   app.get('/admin/o/:org/apps', pageFor('apps'));
+  app.get('/admin/o/:org/connections', pageFor('connections'));
   app.get('/admin/o/:org/log', pageFor('log'));
 
   // --- changes ---

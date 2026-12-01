@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
 import { DirectoryError, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
 import { suiteApplications, type Application } from '../src/admin/apps.ts';
+import { suiteConnections, TOOLS, type ToolView } from '../src/admin/connections.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
 import { buildApp } from '../src/app.ts';
@@ -124,7 +125,7 @@ function fakeDirectory() {
   return { directory, people, agents, providers };
 }
 
-function setup(options: { now?: () => number; applications?: Application[] } = {}) {
+function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[] } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -135,7 +136,8 @@ function setup(options: { now?: () => number; applications?: Application[] } = {
   adminRoutes(app, {
     issuer: ISSUER, clientId: 'di-admin', clientSecret: 'dummy-admin-secret', publicUrl: PUBLIC,
     verifier: createVerifier({ issuer: ISSUER, audience: 'di-admin', fetchJwks: async () => JWKS }),
-    store, directory: dir.directory, products: PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
+    store, directory: dir.directory, products: PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}),
+    connections: options.connections ?? suiteConnections({}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
   });
   return { app, issuer, store, ...dir };
 }
@@ -580,5 +582,113 @@ test('AC-34: names, descriptions and connections from the file are escaped', asy
   const { session } = await signIn(app, issuer);
   const body = (await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body;
   assert.doesNotMatch(body, /<img|<script|"><script/);
+  assert.match(body, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
+});
+
+// --- Connections step 1: the tools each application connects to (docs/plan-admin-console-connections.md) ---
+
+const toolOf = (body: string, id: string) => new RegExp(`data-tool="${id}">([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
+const rowOf = (body: string, key: string) => new RegExp(`<tr data-use="${key}">([\\s\\S]*?)</tr>`).exec(body)?.[1] ?? '';
+
+test("AC-35: the Connections page is for an admin of the organization only; another organization's answers 404", async () => {
+  const { app, issuer } = setup();
+  const anonymous = await app.inject({ url: '/admin/o/acme/connections' });
+  assert.equal(anonymous.statusCode, 302);
+  assert.equal(anonymous.headers.location, '/admin/login');
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps">Applications<\/a><a href="\/admin\/o\/acme\/connections" class="on">Connections<\/a><a href="\/admin\/o\/acme\/log">/);
+  assert.equal((await app.inject({ url: '/admin/o/globex/connections', headers: { cookie: session } })).statusCode, 404);
+  issuer.state.next = adminToken(['viewer']);
+  assert.equal((await signIn(app, issuer)).back.statusCode, 403);
+  issuer.state.next = token({ aud: ['di-admin'], azp: 'agent-x-acme', sub: 'agent-sub', kind: 'agent', owner: ADMIN_SUB, organization: ['acme'], resource_access: { 'di-admin': { roles: ['admin'] } } });
+  const agent = await signIn(app, issuer);
+  assert.equal(agent.back.statusCode, 403);
+  assert.equal(agent.session, undefined);
+});
+
+test('AC-36: every tool of the catalogue with its applications, Miro "Not available", every state not reported yet; read only', async () => {
+  const { app, issuer, store } = setup();
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } });
+  assert.doesNotMatch(res.body, /<script/i);
+  assert.match(String(res.headers['content-security-policy']), /default-src 'none'/);
+  const tools = [...res.body.matchAll(/<section class="app tool" data-tool="([^"]+)">/g)].map((m) => m[1]);
+  assert.deepEqual(tools, ['github', 'jira', 'confluence', 'figma', 'openapi', 'slack', 'miro']);
+  assert.deepEqual([...toolOf(res.body, 'github').matchAll(/data-use="([^"]+)"/g)].map((m) => m[1]), ['di-release:github', 'di-decision:github', 'di-agent-factory:github']);
+  assert.deepEqual([...toolOf(res.body, 'jira').matchAll(/data-use="([^"]+)"/g)].map((m) => m[1]), ['di-release:jira', 'di-definition:jira']);
+  assert.match(toolOf(res.body, 'slack'), /data-use="di-channels:slack"/);
+  assert.match(toolOf(res.body, 'miro'), /<h2>Miro <span class="muted">Not available<\/span><\/h2>/);
+  assert.match(toolOf(res.body, 'miro'), /No application of the suite reads Miro yet\./);
+  const rows = [...res.body.matchAll(/<tr data-use=/g)].length;
+  assert.equal(rows, TOOLS.reduce((n, t) => n + t.uses.length, 0));
+  assert.equal([...res.body.matchAll(/State not reported yet/g)].length, rows);
+  assert.match(res.body, /Each application owns its connections to external tools and works on its own, also outside the suite\. Connecting Jira in DI Release does not connect it in DI Definition\./);
+  assert.match(res.body, /Access is read-only except where a row says otherwise\./);
+  assert.match(rowOf(res.body, 'di-release:github'), /GitHub App installed per workspace, read-only tokens<\/span><\/td><td>Read-only<\/td>/);
+  // Read only: the only form is signing out, and nothing goes to the change log.
+  assert.deepEqual([...res.body.matchAll(/<form[^>]*action="([^"]+)"/g)].map((m) => m[1]), ['/admin/logout']);
+  assert.deepEqual(store.events, []);
+});
+
+test('AC-37: the write exceptions and the tools connected several times are derived from the catalogue', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const body = (await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } })).body;
+  assert.match(body, /<section class="card" data-summary="several:jira"><h2>Jira connected twice<\/h2>\s*<p>DI Release and DI Definition each hold their own connection: 2 consents to renew and 2 places to revoke\.<\/p>/);
+  assert.match(body, /data-summary="several:github"><h2>GitHub connected 3 times<\/h2>/);
+  assert.doesNotMatch(body, /data-summary="several:(confluence|figma|openapi|slack|miro)"/);
+  assert.match(body, /<h2>Access: read-only, 2 exceptions<\/h2><ul><li>DI Decision on GitHub: starts GitHub Actions runs\.<\/li><li>DI Channels on Slack: posts messages\.<\/li><\/ul>/);
+  assert.match(rowOf(body, 'di-channels:slack'), /<strong class="error">Read and write<\/strong>/);
+  assert.match(body, /<h2>Not available: Miro<\/h2>/);
+  // Another catalogue: one tool, one reading application, nothing connected twice, no exception.
+  const other = setup({ connections: suiteConnections({}, [{ id: 'jira', name: 'Jira', uses: [{ app: 'di-release', appName: 'DI Release', purpose: 'p', how: 'h', access: 'read' }] }]) });
+  const { session: s2 } = await signIn(other.app, other.issuer);
+  const small = (await other.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: s2 } })).body;
+  assert.doesNotMatch(small, /connected twice|data-summary="several|Not available|Read and write/);
+  assert.match(small, /<h2>Access: read-only, 0 exceptions<\/h2><p>Every one of the 1 connection only reads\.<\/p>/);
+  assert.doesNotMatch(small, /Connecting Jira in/);
+});
+
+test('AC-38: "Manage in …" links only to https addresses (http on localhost) from configuration, never from the request', async () => {
+  const connections = suiteConnections({
+    APP_URL_DI_RELEASE: 'https://shipscope.example.com/',
+    APP_URL_DI_DEFINITION: 'http://definition.example.com',
+    APP_URL_DI_DECISION: 'https://pdi.example.com',
+    APP_URL_DI_CHANNELS: 'https://channels.example.com',
+  });
+  const { app, issuer } = setup({ connections });
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/connections?url=https://evil.example', headers: { cookie: session, host: 'evil.example', 'x-forwarded-host': 'evil.example' } });
+  assert.doesNotMatch(res.body, /evil/);
+  assert.match(rowOf(res.body, 'di-release:github'), /<a href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer">Manage in DI Release<\/a> <span class="muted">Open the workspace, then Settings → GitHub<\/span>/);
+  assert.match(rowOf(res.body, 'di-release:jira'), /Manage in DI Release<\/a> <span class="muted">Open the workspace, then Settings → Jira<\/span>/);
+  assert.match(rowOf(res.body, 'di-definition:jira'), /Address not configured \(APP_URL_DI_DEFINITION\)\./);
+  assert.match(rowOf(res.body, 'di-decision:github'), /runs only on each person&#39;s own computer/);
+  assert.match(rowOf(res.body, 'di-channels:slack'), /no settings page/);
+  assert.match(rowOf(res.body, 'di-agent-factory:github'), /DI Agent Factory has no web app: it is set up in each repository&#39;s CI/);
+  for (const key of ['di-decision:github', 'di-channels:slack', 'di-agent-factory:github', 'di-definition:jira']) assert.doesNotMatch(rowOf(res.body, key), /<a /, key);
+  assert.equal([...res.body.matchAll(/>Manage in /g)].length, 2);
+  const local = setup({ connections: suiteConnections({ APP_URL_DI_DEFINITION: 'http://localhost:4317' }) });
+  const { session: s2 } = await signIn(local.app, local.issuer);
+  const body = (await local.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: s2 } })).body;
+  assert.match(rowOf(body, 'di-definition:figma'), /<a href="http:\/\/localhost:4317\/#\/settings" rel="noopener noreferrer">Manage in DI Definition<\/a>/);
+});
+
+test('AC-39: names and texts of the catalogue are escaped', async () => {
+  const hostile = '<img src=x onerror=alert(1)>"\'&';
+  const connections: ToolView[] = [
+    { id: 'x"><b', name: hostile, uses: [
+      { app: 'a', appName: hostile, purpose: hostile, how: hostile, access: 'write', writes: hostile, where: hostile, manage: { kind: 'link', url: 'https://x.example/"><script>', note: hostile } },
+      { app: 'b', appName: hostile, purpose: hostile, how: hostile, access: 'read', manage: { kind: 'none', note: hostile } },
+    ] },
+    { id: 'm', name: hostile, uses: [] },
+  ];
+  const { app, issuer } = setup({ connections });
+  const { session } = await signIn(app, issuer);
+  const body = (await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } })).body;
+  assert.doesNotMatch(body, /<img|<script|data-tool="x"><b/);
+  assert.match(body, /data-tool="x&quot;&gt;&lt;b"/);
   assert.match(body, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
 });
