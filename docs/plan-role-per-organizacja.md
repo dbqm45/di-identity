@@ -47,6 +47,25 @@ Sprawdzone też na realmie z `configure` (26.7.5): konto usługowe konsoli (`man
 organizacji, więc kształt claimu w prawdziwym logowaniu (kod, `client_credentials`, token ID dla DI Release Control)
 sprawdza krok 2 testem na prawdziwym Keycloaku, nie podglądem.
 
+### Prawdziwe tokeny (hasło testowe, jak w `test/keycloak.test.ts`; 26.7.5, realm z `configure`)
+
+Osoba w `acme` (grupa z `di-release:editor`) i w `globex` (grupa z `di-release:viewer`):
+
+| Gdzie mapper grup | `openid` | `organization:*` | `organization:acme` |
+|---|---|---|---|
+| bez mappera (dziś) | brak `organization` | brak | `["acme"]` |
+| zakres `suite-identity` (z mapperem członkostwa) | `{}` | `{ acme: { resource_access: … editor }, globex: { … viewer } }` | `{}` |
+| wbudowany zakres `organization` | brak | `{}` | `{}` |
+
+Wnioski:
+- Dziś osoba w **dwóch** organizacjach nie dostaje `organization` bez prośby o konkretną organizację, więc aplikacje
+  sprawdzające członkostwo już teraz by ją odrzuciły; aplikacje i tak muszą prosić o zakres organizacji.
+- Działa wariant: mapper grup w `suite-identity`, aplikacja prosi o `organization:*` i czyta
+  `organization[<swój alias>].resource_access.<klient>.roles`; tak samo w tokenie ID (DI Release Control).
+- `organization:<alias>` z mapperem grup daje pusty obiekt (26.7.5), a wynik zależy od miejsca i kolejności mapperów,
+  więc krok 2 przypina wybrany wariant testem na prawdziwym Keycloaku (osoba w dwóch organizacjach, agent, token ID),
+  a przy każdej zmianie wersji Keycloak test to sprawdza.
+
 ## Propozycja: grupy organizacji z rolami (Keycloak ≥ 26.7)
 
 W każdej organizacji grupa na rolę aplikacji, np. `/di-release/editor`. Rolę dostaje się przez członkostwo w grupie
@@ -66,8 +85,9 @@ Odrzucone:
 1. **Keycloak 26.4 → 26.7** w di-identity (`compose.yaml`, CI) i di-deploy — **zrobione**: testy na prawdziwym
    Keycloak 26.7.5 przechodzą; na suicie z próby generalnej baza Keycloak zaktualizowała się przy starcie, `configure`
    przeszedł, `smoke.sh` 15/15, strona logowania realmu dla klientów `di-release` i `di-admin`.
-2. **`configure`**: mapper grup organizacji z rolami w zakresie, który dostają produkty; zakres ról tak, by zwykły
-   `resource_access` nie niósł ról produktów (osobno sprawdzić, czy nie psuje to ról `account` i konsoli).
+2. **`configure`**: mapper grup organizacji z rolami (`addGroupRoleMappings`) w zakresie `suite-identity`; klienci
+   produktów mają zakres `organization` jako opcjonalny, a aplikacje proszą o `openid organization:*`. Test na prawdziwym
+   Keycloak przypina tabelę wyżej. Zwykły `resource_access` z ról realmu zostaje do kroku 6 (okres przejściowy).
 3. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
    grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
    ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
