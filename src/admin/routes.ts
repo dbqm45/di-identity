@@ -334,8 +334,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return { person, people };
   };
   const lastAdmin = (people: Person[], id: string) => {
-    // A legacy realm-wide admin role still makes an admin here until it is migrated (docs/plan-role-per-organizacja.md).
-    const admins = people.filter((p) => p.roles.includes(ADMIN_ROLE) || p.legacyRoles.includes(ADMIN_ROLE));
+    // Only the organization's own admins (roles per organization, step 6): a realm-wide grant gives nothing here.
+    const admins = people.filter((p) => p.roles.includes(ADMIN_ROLE));
     return admins.length === 1 && admins[0]!.id === id;
   };
 

@@ -138,7 +138,10 @@ export function requireRoleIn(organizationOf: (request: FastifyRequest) => strin
   };
 }
 
-/** After `requireIdentity`: accepts only people with one of the roles of this application (realm-wide roles). */
+/**
+ * After `requireIdentity`: accepts only identities with one of this application's realm-wide roles — in the suite,
+ * service accounts of other applications (ADR 17 §2.4). People and agents: `requireRoleIn`.
+ */
 export function requireRole(...roles: string[]) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     if (!request.identity?.roles.some((r) => roles.includes(r))) {

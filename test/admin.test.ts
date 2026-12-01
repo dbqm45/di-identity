@@ -22,8 +22,12 @@ const PUBLIC = 'http://127.0.0.1:3200';
 const PRODUCTS = { 'di-release': ['viewer', 'editor', 'admin'], 'di-admin': ['admin'] };
 const ADMIN_SUB = '11111111-1111-4111-8111-111111111111';
 
+// Roles per organization (docs/plan-role-per-organizacja.md): the console's roles in each organization of the token.
 const adminToken = (roles = ['admin'], organization: string[] = ['acme'], sub = ADMIN_SUB) =>
-  token({ aud: ['di-admin'], azp: 'di-admin', sub, name: 'Adm Test', email: 'adm@acme.test', organization, resource_access: { 'di-admin': { roles } } });
+  token({
+    aud: ['di-admin'], azp: 'di-admin', sub, name: 'Adm Test', email: 'adm@acme.test', resource_access: {},
+    organization: Object.fromEntries(organization.map((o) => [o, { resource_access: { 'di-admin': { roles } } }])),
+  });
 
 function fakeIssuer() {
   const grants = new Map<string, string>();
@@ -925,7 +929,7 @@ test('AR-01: a role is granted and taken away in the organization of the page on
   const { session } = await signIn(app, issuer);
   people.get('acme')!.find((p) => p.id === 'p-ola')!.legacyRoles = ['di-release:admin'];
   const page = await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } });
-  assert.match(page.body, /di-release:admin <span class="muted">\(suite-wide\)<\/span>/);
+  assert.match(page.body, /di-release:admin <span class="muted">\(suite-wide, not in effect\)<\/span>/);
   assert.doesNotMatch(page.body, /name="role" value="di-release:admin"/, 'a suite-wide role has no button to take it away here');
   const csrf = csrfOf(page.body);
   assert.equal((await post(app, '/admin/o/acme/people/p-ola/grant', session!, { csrf, role: 'di-admin:admin' })).statusCode, 303);
@@ -933,10 +937,10 @@ test('AR-01: a role is granted and taken away in the organization of the page on
   assert.deepEqual(grantLog, ['acme p-ola +di-admin:admin', 'acme p-ola -di-release:editor']);
 });
 
-test('AR-02: an admin through a suite-wide role still counts, so the last per-organization admin can be taken away', async () => {
+test('AR-02: a suite-wide admin role does not count: the organization keeps its last own admin (step 6)', async () => {
   const { app, issuer, people } = setup();
   const { session } = await signIn(app, issuer);
   people.get('acme')!.find((p) => p.id === 'p-ola')!.legacyRoles = ['di-admin:admin'];
   const csrf = csrfOf((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } })).body);
-  assert.equal((await post(app, `/admin/o/acme/people/${ADMIN_SUB}/revoke`, session!, { csrf, role: 'di-admin:admin' })).statusCode, 303);
+  assert.equal((await post(app, `/admin/o/acme/people/${ADMIN_SUB}/revoke`, session!, { csrf, role: 'di-admin:admin' })).statusCode, 409);
 });

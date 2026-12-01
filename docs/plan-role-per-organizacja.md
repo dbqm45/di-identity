@@ -139,7 +139,12 @@ Odrzucone:
    Pierwotny opis — przeniesienie ról (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
    organizacji, do której należy (nikt nie traci dostępu), potem usunięcie przypisania w realmie. Idempotentne; wypisuje
    osoby z więcej niż jedną organizacją do przejrzenia przez admina.
-6. **Wyłączenie starego**: aplikacje przestają czytać zwykły `resource_access`; test na prawdziwym Keycloak, że rola z
+6. **Wyłączenie starego** — **zrobione** (2026-12-01): szablon i di-identity (`rolesIn()` bez roli z całego realmu;
+   konsola liczy posiadaczy i ostatniego admina tylko z grup organizacji, dawne role pokazuje jako „suite-wide, not in
+   effect”), DI Definition, DI Release Control (bez `OIDC_ORGANIZATION` — zwykły dostawca — jak dotąd), ShipScope,
+   pdi (konsola i MCP), Sprintdeck. Role z całego realmu zostają tylko dla kont usługowych aplikacji (`serviceRoles`).
+   Na serwerze: wdrożyć wszystko, `roles migrate apply`, dopiero wtedy ten krok.
+   Pierwotny opis — wyłączenie starego: aplikacje przestają czytać zwykły `resource_access`; test na prawdziwym Keycloak, że rola z
    innej organizacji nie daje dostępu (osoba admin w `acme`, viewer w `globex` → w `globex` tylko viewer, także w
    konsoli). Kontrakt (`dbqm45/di-contract`) dostaje opis claimu ról, jeśli inne usługi mają go czytać.
 
