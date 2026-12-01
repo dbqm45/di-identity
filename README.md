@@ -233,7 +233,7 @@ Prywatny klucz zostaje u tego, kto uruchamia agenta, poza kontenerem fazy (DZ9).
 ```sh
 npm ci
 docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
-  -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin keycloak/keycloak:26.4 start-dev
+  -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin keycloak/keycloak:26.7 start-dev
 KEYCLOAK_URL=http://localhost:8080 KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin npm run identity -- configure
 KEYCLOAK_URL=http://localhost:8080 npm test        # z testem na prawdziwym Keycloak (test/keycloak.test.ts)
 ```

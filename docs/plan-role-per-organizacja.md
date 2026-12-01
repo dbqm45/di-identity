@@ -40,9 +40,12 @@ Keycloak od 26.7 ma **grupy organizacji z rolami** („Automatic role inheritanc
 6. Usunięcie osoby z organizacji zabiera jej role tej organizacji; role w innych zostają.
 7. Konsola może czytać posiadaczy roli per organizacja wprost: `GET /organizations/{id}/groups/{g}/members`.
 
-Do sprawdzenia w kroku 1 (niżej): kształt claimu, gdy mapper grup stoi w domyślnym zakresie `suite` produktów (dziś
-tam jest mapper członkostwa, a aplikacje nie proszą o zakres `organization`); role w tokenie ID dla DI Release
-Control; uprawnienia konta usługowego konsoli (dokumentacja: `manage-organizations` i `map-role`).
+Sprawdzone też na realmie z `configure` (26.7.5): konto usługowe konsoli (`manage-realm`, `manage-users`,
+`manage-clients`) tworzy grupy organizacji, mapuje na nie role i dodaje członków bez nowych ról. Opcja mappera to
+`addGroupRoleMappings`; mapper grup nie ma własnej nazwy claimu i dopisuje do claimu mappera członkostwa
+(`organization`). Podgląd tokenu w konsoli Keycloak (`evaluate-scopes`) dawał niespójne wyniki dla zakresów
+organizacji, więc kształt claimu w prawdziwym logowaniu (kod, `client_credentials`, token ID dla DI Release Control)
+sprawdza krok 2 testem na prawdziwym Keycloaku, nie podglądem.
 
 ## Propozycja: grupy organizacji z rolami (Keycloak ≥ 26.7)
 
@@ -60,8 +63,9 @@ Odrzucone:
 
 ## Kroki
 
-1. **Keycloak 26.4 → 26.7** w di-identity (`compose.yaml`, CI) i di-deploy, z próbą na lokalnym Dockerze (realm, logowanie
-   w każdej aplikacji, kopia i odtworzenie). Do sprawdzenia tu: punkty z listy „Do sprawdzenia”.
+1. **Keycloak 26.4 → 26.7** w di-identity (`compose.yaml`, CI) i di-deploy — **zrobione**: testy na prawdziwym
+   Keycloak 26.7.5 przechodzą; na suicie z próby generalnej baza Keycloak zaktualizowała się przy starcie, `configure`
+   przeszedł, `smoke.sh` 15/15, strona logowania realmu dla klientów `di-release` i `di-admin`.
 2. **`configure`**: mapper grup organizacji z rolami w zakresie, który dostają produkty; zakres ról tak, by zwykły
    `resource_access` nie niósł ról produktów (osobno sprawdzić, czy nie psuje to ról `account` i konsoli).
 3. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);

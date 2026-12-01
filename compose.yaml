@@ -3,7 +3,7 @@
 # Start: docker compose up -d --build; then once: docker compose run --rm admin configure (README.md, "Wdrożenie").
 services:
   keycloak:
-    image: keycloak/keycloak:26.4
+    image: keycloak/keycloak:26.7
     command: start
     restart: unless-stopped
     environment:
