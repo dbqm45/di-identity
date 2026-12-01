@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.19] - 2026-12-01
+
+### Added
+
+- **admin:** ask DI Decision and DI Channels about their connections (#24)
+
 ## [0.1.18] - 2026-12-01
 
 ### Added
