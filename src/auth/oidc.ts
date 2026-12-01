@@ -26,8 +26,15 @@ export interface Identity {
   email?: string;
   /** Organization aliases the person belongs to (Keycloak Organizations). */
   organizations: string[];
-  /** Roles of this application (`resource_access[<audience>].roles`). */
+  /** Roles of this application (`resource_access[<audience>].roles`): realm-wide, the same in every organization. */
   roles: string[];
+  /**
+   * Roles of this application per organization, when `organization` is an object (Keycloak 26.7 organization groups
+   * with role mappings, dbqm45/di-identity docs/plan-role-per-organizacja.md):
+   * `organization.<alias>.resource_access.<audience>.roles`; an organization without them maps to `[]`. Read them with
+   * `rolesIn()`, never `roles`, when a decision concerns one organization.
+   */
+  organizationRoles?: Record<string, string[]>;
 }
 
 /** The token is not valid for this service (answer 401); the message says why, never the token. */
@@ -65,14 +72,40 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.map(text).filter((v): v is string => v !== undefined) : []);
 
 /**
- * Organization claim of Keycloak Organizations: a list of aliases, or an object keyed by alias when organization
- * attributes are added. [Not verified against a running Keycloak 26; check in step 14.]
+ * Organization claim of Keycloak Organizations: a list of aliases, or an object keyed by alias when the organization
+ * group mapper is on (checked on Keycloak 26.7.5: `{ acme: { resource_access: {…}, groups: […] } }`).
  */
 const organizationsOf = (claim: unknown): string[] => {
   if (Array.isArray(claim)) return texts(claim);
   if (isRecord(claim)) return Object.keys(claim).map(text).filter((v): v is string => v !== undefined);
   return [];
 };
+
+/** This application's roles in each organization of an object-shaped claim; undefined for a list. */
+const organizationRolesOf = (claim: unknown, audience: string): Record<string, string[]> | undefined => {
+  if (!isRecord(claim)) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const [alias, value] of Object.entries(claim)) {
+    if (!text(alias)) continue;
+    const access = isRecord(value) && isRecord(value.resource_access) ? value.resource_access[audience] : undefined;
+    out[alias] = isRecord(access) ? texts(access.roles) : [];
+  }
+  return out;
+};
+
+/**
+ * This application's roles of `identity` in `organization`: none outside it; the roles the token gives in that
+ * organization; else, while the suite moves to roles per organization (step 6 of di-identity
+ * docs/plan-role-per-organizacja.md ends it), the realm-wide `roles`.
+ * @param identity a verified identity
+ * @param organization an organization alias
+ * @returns the roles, possibly empty
+ */
+export function rolesIn(identity: Pick<Identity, 'organizations' | 'roles' | 'organizationRoles'>, organization: string): string[] {
+  if (!identity.organizations.includes(organization)) return [];
+  const own = identity.organizationRoles?.[organization];
+  return own && own.length ? own : identity.roles;
+}
 
 /** Reads the issuer's signing keys through OpenID discovery. */
 export function discoveryJwks(issuer: string, fetchImpl: typeof fetch = fetch): FetchJwks {
@@ -194,6 +227,8 @@ export function createVerifier(input: {
         organizations: organizationsOf(claims.organization),
         roles: isRecord(access) ? texts(access.roles) : [],
       };
+      const perOrganization = organizationRolesOf(claims.organization, audience);
+      if (perOrganization) identity.organizationRoles = perOrganization;
       if (agent) identity.owner = owner;
       const email = text(claims.email);
       if (email && !agent && !service) identity.email = email;

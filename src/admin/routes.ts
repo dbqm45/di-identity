@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { TokenError, type Verifier } from '../auth/oidc.ts';
+import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
@@ -134,7 +134,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     pending.set(state, { verifier, expires: now() + LOGIN_TTL_MS, ...(join ? { join } : {}) });
     const url = new URL(meta.authorization_endpoint);
     url.search = new URLSearchParams({
-      client_id: input.clientId, response_type: 'code', scope: 'openid profile email', redirect_uri: redirectUri, state,
+      client_id: input.clientId, response_type: 'code', scope: 'openid profile email organization:*', redirect_uri: redirectUri, state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     }).toString();
     reply.header('set-cookie', `${ADMIN_LOGIN_COOKIE}=${state}; Path=/admin/callback; Max-Age=${LOGIN_TTL_MS / 1000}; HttpOnly; SameSite=Lax${secure}`);
@@ -197,13 +197,16 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       });
       return html(reply, 200, joinedPage(invitation.organization, granted));
     }
-    if (identity.kind !== 'person' || !identity.roles.includes('admin')) {
-      return html(reply, 403, refusal('The admin console is for people with the admin role of DI Admin Console (di-admin:admin).'));
+    // Only the organizations where this person is an admin of the console (roles per organization,
+    // docs/plan-role-per-organizacja.md; while the suite moves over, a token without them falls back to the realm-wide role).
+    const administered = identity.kind === 'person' ? identity.organizations.filter((o) => rolesIn(identity, o).includes('admin')) : [];
+    if (identity.kind === 'person' && !identity.organizations.length) return html(reply, 403, refusal('Your suite account is in no organization.'));
+    if (!administered.length) {
+      return html(reply, 403, refusal('The admin console is for people with the admin role of DI Admin Console (di-admin:admin) in their organization.'));
     }
-    if (!identity.organizations.length) return html(reply, 403, refusal('Your suite account is in no organization.'));
     const id = random();
     await input.store.saveSession(sha256(id), {
-      sub: identity.sub, name: identity.name, organizations: identity.organizations.filter((o) => ORG.test(o)), csrf: random(), expiresAt: new Date(now() + SESSION_TTL_MS),
+      sub: identity.sub, name: identity.name, organizations: administered.filter((o) => ORG.test(o)), csrf: random(), expiresAt: new Date(now() + SESSION_TTL_MS),
     });
     reply.header('set-cookie', `${ADMIN_SESSION_COOKIE}=${id}; Path=/admin; Max-Age=${SESSION_TTL_MS / 1000}; HttpOnly; SameSite=Lax${secure}`);
     return reply.redirect('/admin');

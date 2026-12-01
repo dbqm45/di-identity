@@ -110,6 +110,8 @@ Odrzucone:
    Sprintdeck). Kolejno: szablon `di-service-template` (`requireRole` per organizacja), di-identity, DI Definition,
    DI Release Control, ShipScope (`suiteRole()` per powiązana przestrzeń), pdi (konsola i MCP), Sprintdeck, DI Channels.
    Każda działa po tym kroku z dzisiejszym realmem bez zmian.
+   Zrobione: szablon (`organizationRoles`, `rolesIn()`, `requireRoleIn()`), di-identity (to samo; konsola prosi o
+   `organization:*` i otwiera tylko organizacje, w których osoba jest adminem konsoli).
 3. **`configure`**: mapper grup organizacji z rolami (`addGroupRoleMappings`) w zakresie `suite-identity`. Test na
    prawdziwym Keycloak przypina obie tabele wyżej (osoba w jednej i dwóch organizacjach, token ID, agent,
    `organization:*`).
