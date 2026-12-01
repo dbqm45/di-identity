@@ -1,7 +1,7 @@
 # Admin Console: Connections — plan
 
-Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); krok 1 (strona po stronie konsoli) zrobiony, krok 1b (stan od
-aplikacji) do zrobienia. Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
+Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); krok 1 (strona po stronie konsoli) zrobiony, krok 1b po stronie
+konsoli zrobiony (odpowiedzi DI Release i DI Definition w ich repozytoriach). Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
 „Connections” w menu konsoli (projekt „DI Suite — wspólny design v3”, plansza „DI Admin Console: połączone narzędzia”).
 Strona Applications (krok 1 AC2, [plan](plan-admin-console-ac2.md)) pokazuje aplikacje suity; Connections pokazuje
 **narzędzia zewnętrzne**, z których te aplikacje czytają.
@@ -36,7 +36,7 @@ Jak Applications: strona tylko do odczytu, `GET /admin/o/:org/connections`, pozy
 
 - Wiersz na narzędzie: które aplikacje z niego korzystają, zakres (np. 12 repozytoriów, 4 tablice), dostęp (odczyt;
   wyjątki wypisane), kto połączył, kiedy ostatnio coś pobrano, przycisk do miejsca w aplikacji, gdzie to się zmienia.
-- Skąd dane: każda aplikacja odpowiada na podpisane żądanie konsoli (`GET /api/connections/summary`, podpis
+- Skąd dane: każda aplikacja odpowiada na podpisane żądanie konsoli (`GET /api/suite/connections`, podpis
   `X-DI-Signature` jak zdarzenia suity, adres aplikacji z `APP_URL_*`), zwracając tylko: narzędzie, stan, zakres
   jako liczby, kto połączył (nazwa), czas ostatniego pobrania. Nigdy tokenu ani adresu z tokenem.
 - Bez odpowiedzi aplikacji wiersz mówi „stan nieznany” i dalej prowadzi do aplikacji. Odpowiedź jest dodatkiem w
@@ -48,7 +48,7 @@ Jak Applications: strona tylko do odczytu, `GET /admin/o/:org/connections`, pozy
 
 `GET /admin/o/:org/connections`, pozycja „Connections” zaraz po „Applications”, dostęp jak na Applications (sesja
 osoby z `di-admin:admin`, tylko organizacje z jej tokenu, inna: 404; agent nie dostaje sesji). Tylko odczyt: bez
-formularzy poza wylogowaniem, bez wpisów w `admin_events`, bez żadnych żądań wychodzących.
+formularzy poza wylogowaniem, bez wpisów w `admin_events`, bez żadnych żądań wychodzących (krok 1b dodaje tylko podpisane pytania o stan, niżej).
 
 - Katalog stały w kodzie (`TOOLS` w `src/admin/connections.ts`), zgodny z tabelą „Jak jest dziś”. Sekcja na narzędzie,
   w niej tabela: Application, Used for (do czego i jak się łączy), Access (Read-only albo „Read and write” z tym, co
@@ -62,13 +62,34 @@ formularzy poza wylogowaniem, bez wpisów w `admin_events`, bez żadnych żąda�
   DI Decision i DI Agent Factory łączą się osobno), „Access: read-only, 2 exceptions” (DI Decision na GitHubie, DI
   Channels w Slacku), „Not available: Miro”.
 - Stan w każdym wierszu: „State not reported yet”. Szew na krok 1b: `ConnectionStateSource` (stany organizacji po
-  kluczu `<aplikacja>:<narzędzie>`), dziś `statesNotReported`.
+  kluczu `<aplikacja>:<narzędzie>`), wypełniony w kroku 1b.
 
-### Krok 1b (do zrobienia)
+### Krok 1b: stan od aplikacji
 
-Stan od aplikacji: konsola pyta `GET /api/connections/summary` każdej aplikacji z adresu `APP_URL_*`, z podpisem
-`X-DI-Signature`, i pokazuje w kolumnie State to, co aplikacja zgłosi (stan, kto połączył, zakres jako liczby, ostatnie
-pobranie). Najpierw DI Release i DI Definition. Bez odpowiedzi wiersz zostaje „stan nieznany”.
+Kontrakt: `dbqm45/di-contract` 0.29.0, `contract/connections-summary.schema.json` (przypięty w `contract/`). Konsola pyta
+`GET <APP_URL_<CLIENT_ID>>/api/suite/connections?organization=<alias>` z `X-DI-Timestamp` i
+`X-DI-Signature: v1=HMAC-SHA256(sekret, "<timestamp>.<ścieżka z zapytaniem>")`, okno 5 minut. Sekret jest osobny dla
+każdej pary aplikacja–konsola. Bez sekretu aplikacja tej trasy nie ma (404) i niczego nie traci.
+
+**Po stronie konsoli (zrobione)**, `src/admin/connection-states.ts` (`applicationConnectionStates`, `reportingApps`,
+`parseSummary`):
+
+- Pytana jest tylko aplikacja z adresem `APP_URL_<CLIENT_ID>` (`safeBaseUrl`) i sekretem
+  `CONNECTIONS_SECRET_<CLIENT_ID>` (co najmniej 32 znaki); za krótki sekret albo sekret bez adresu: ostrzeżenie przy
+  starcie (nazwa zmiennej, nie wartość). Adres nigdy z żądania. Dziś `CONNECTIONS_SECRET_DI_RELEASE` i
+  `CONNECTIONS_SECRET_DI_DEFINITION`.
+- Równolegle do wszystkich aplikacji, 3 s, bez przekierowań, odpowiedź do 256 KB. Odpowiedź sprawdzana strukturalnie
+  ze schematem (test trzyma wyliczenia w kodzie równe przypiętej kopii); `app` musi być pytaną aplikacją,
+  `organization` pytanym aliasem.
+- Wiersz: stan zgłoszony (connected, not_connected, error, expired) z zakresem, kto połączył i ostatnim pobraniem;
+  narzędzie niezgłoszone: „Not reported by the application”; nieudane żądanie: „State unknown: <krótki powód>”
+  (brak odpowiedzi w czasie, 404 = aplikacja tego nie zgłasza, 401 = podpis odrzucony, odpowiedź niezgodna), nigdy
+  treść odpowiedzi; aplikacja niepytana: „State not reported yet”. Karta „N connections need attention” (error, expired).
+- Pamięć podręczna 60 s na organizację, także dla porażek; strona renderuje się, gdy wszystkie aplikacje zawiodą.
+
+**Po stronie aplikacji** (ich repozytoria): ShipScope (DI Release) z `SUITE_CONNECTIONS_SECRET`, DI Definition z
+`CI_SUITE_CONNECTIONS_SECRET`; ta sama wartość co `CONNECTIONS_SECRET_DI_RELEASE` / `CONNECTIONS_SECRET_DI_DEFINITION`
+w konsoli. Pozostałe aplikacje później; do tego czasu konsola ich nie pyta.
 
 ## Krok 2: „połącz raz” bez odbierania aplikacjom połączeń
 

@@ -1,5 +1,5 @@
 import type { Application } from './apps.ts';
-import { connectedSeveralTimes, stateKey, writeExceptions, type ConnectionState, type ToolView } from './connections.ts';
+import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 
@@ -20,7 +20,8 @@ td,th{border-bottom:1px solid #e5e9ef;padding:8px;text-align:left;vertical-align
 section.app{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 12px;margin:14px 0}
 section.app h2{margin:12px 0 4px}section.app h3{margin:12px 0 4px;font-size:15px}section.app table{width:auto;min-width:320px}
 section.tool table{width:100%}.cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
-.card{flex:1 1 280px;background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 8px}.card h2{margin:10px 0 4px;font-size:16px}`;
+.card{flex:1 1 280px;background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 8px}.card h2{margin:10px 0 4px;font-size:16px}
+.state{font-weight:600}.state-ok{color:#1d7a3a}.state-warn{color:#9a5b00}.state-bad{color:#a3261b}.state-off{color:#5b6573}`;
 
 interface PageContext {
   session: AdminSession;
@@ -194,15 +195,62 @@ function manageCell(use: ToolView['uses'][number]): string {
   return '<span class="muted">This console.</span>';
 }
 
-// Step 1b renders what each application reports; in step 1 every state is unknown.
-const stateCell = (state: ConnectionState = { kind: 'unknown' }): string => (state.kind === 'unknown' ? '<span class="muted">State not reported yet</span>' : '');
+const UNIT_ONE: Record<string, string> = {
+  repositories: 'repository', boards: 'board', projects: 'project', spaces: 'space', files: 'file', apis: 'API', workspaces: 'workspace', channels: 'channel',
+};
+const UNIT_MANY: Record<string, string> = { apis: 'APIs' };
+
+/** "4 min ago" for a recent time, else the date and time in UTC; the exact time stays in `datetime`. */
+function when(iso: string, now: number): string {
+  const at = Date.parse(iso);
+  const ago = Math.round((now - at) / 1000);
+  const label =
+    ago < 0 || ago >= 7 * 86400 ? `${iso.slice(0, 16).replace('T', ' ')} UTC`
+      : ago < 60 ? 'just now'
+        : ago < 3600 ? `${Math.floor(ago / 60)} min ago`
+          : ago < 86400 ? `${Math.floor(ago / 3600)} h ago`
+            : `${count(Math.floor(ago / 86400), 'day', 'days')} ago`;
+  return `<time datetime="${escape(iso)}">${escape(label)}</time>`;
+}
+
+/** Scope, who connected and the last fetch of a reported connection, e.g. "12 repositories · connected by Marek · last fetch 4 min ago". */
+function details(state: ReportedConnection, now: number): string {
+  const parts = [
+    ...(state.scope ? [escape(`${state.scope.count} ${state.scope.count === 1 ? UNIT_ONE[state.scope.unit] : (UNIT_MANY[state.scope.unit] ?? state.scope.unit)}`)] : []),
+    ...(state.connectedBy ? [`connected by ${escape(state.connectedBy)}`] : []),
+    ...(state.lastFetchAt ? [`last fetch ${when(state.lastFetchAt, now)}`] : []),
+    ...(state.places !== undefined && state.places > 1 ? [`set up in ${state.places} places`] : []),
+  ];
+  return parts.length ? `<br><span class="muted">${parts.join(' · ')}</span>` : '';
+}
+
+/** The State cell: what the application reported, or why the state is not known; every text from the application escaped. */
+function stateCell(state: ConnectionState = { kind: 'unknown' }, now: number): string {
+  switch (state.kind) {
+    case 'unknown':
+      return '<span class="muted">State not reported yet</span>';
+    case 'unavailable':
+      return `<span class="state state-off">State unknown: ${escape(state.reason)}</span>`;
+    case 'not_reported':
+      return '<span class="muted">Not reported by the application</span>';
+    case 'connected':
+      return `<span class="state state-ok" data-state="connected">✓ Connected</span>${details(state, now)}`;
+    case 'not_connected':
+      return `<span class="state state-off" data-state="not_connected">Not connected</span>${details(state, now)}`;
+    case 'error':
+      return `<span class="state state-warn" data-state="error">⚠ Error${state.error ? `: ${escape(state.error)}` : ''}</span>${details(state, now)}`;
+    case 'expired':
+      return `<span class="state state-bad" data-state="expired">⚠ Expired: the consent expired or was revoked${state.error ? ` (${escape(state.error)})` : ''}</span>${details(state, now)}`;
+  }
+}
 
 /**
  * The external tools the suite's applications connect to (docs/plan-admin-console-connections.md, step 1): one section
- * per tool with the applications that use it, what for, the access, the state each application reports (none yet) and
- * where to change it in the application. The summary is derived from the catalogue. Read only; nothing is stored.
+ * per tool with the applications that use it, what for, the access, the state each application reports (step 1b) and
+ * where to change it in the application. The summary is derived from the catalogue and the reported states. Read only;
+ * nothing is stored.
  */
-export function connectionsBody(org: string, tools: ToolView[], states: Record<string, ConnectionState>): string {
+export function connectionsBody(org: string, tools: ToolView[], states: Record<string, ConnectionState>, now = Date.now()): string {
   const several = connectedSeveralTimes(tools);
   const exceptions = writeExceptions(tools);
   const uses = tools.reduce((n, t) => n + t.uses.length, 0);
@@ -213,7 +261,13 @@ export function connectionsBody(org: string, tools: ToolView[], states: Record<s
   const exampleText = example && exampleApps.length > 1
     ? ` Connecting ${escape(example.name)} in ${escape(exampleApps[0])} does not connect it in ${escape(exampleApps[1])}.`
     : '';
+  const attention = tools.flatMap((t) => t.uses.filter((u) => needsAttention(states[stateKey(u.app, t.id)])).map((u) => ({ tool: t, use: u })));
   const cards = [
+    ...(attention.length
+      ? [`<section class="card" data-summary="attention"><h2>${count(attention.length, 'connection needs', 'connections need')} attention</h2><ul>${attention
+        .map(({ tool, use }) => `<li>${escape(use.appName)} on ${escape(tool.name)}: ${states[stateKey(use.app, tool.id)]?.kind === 'expired' ? 'expired' : 'error'}.</li>`)
+        .join('')}</ul></section>`]
+      : []),
     ...several.map((t) => {
       const apps = [...new Set(t.uses.map((u) => u.appName))];
       return `<section class="card" data-summary="several:${escape(t.id)}"><h2>${escape(t.name)} connected ${times(apps.length)}</h2>
@@ -235,14 +289,14 @@ export function connectionsBody(org: string, tools: ToolView[], states: Record<s
     }
     const rows = t.uses.map((u) => {
       const access = u.access === 'write' ? `<strong class="error">Read and write</strong><br><span class="muted">${escape(u.writes ?? '')}</span>` : 'Read-only';
-      return `<tr data-use="${escape(stateKey(u.app, t.id))}"><td>${escape(u.appName)}</td><td>${escape(u.purpose)}<br><span class="muted">${escape(u.how)}</span></td><td>${access}</td><td>${stateCell(states[stateKey(u.app, t.id)])}</td><td>${manageCell(u)}</td></tr>`;
+      return `<tr data-use="${escape(stateKey(u.app, t.id))}"><td>${escape(u.appName)}</td><td>${escape(u.purpose)}<br><span class="muted">${escape(u.how)}</span></td><td>${access}</td><td>${stateCell(states[stateKey(u.app, t.id)], now)}</td><td>${manageCell(u)}</td></tr>`;
     }).join('');
     return `<section class="app tool" data-tool="${escape(t.id)}"><h2>${escape(t.name)}</h2>
 <table><thead><tr><th>Application</th><th>Used for</th><th>Access</th><th>State</th><th>Where to change it</th></tr></thead><tbody>${rows}</tbody></table></section>`;
   });
   return `<h1>Connections</h1>
 <p>Each application owns its connections to external tools and works on its own, also outside the suite.${exampleText} This page shows where each tool is connected for ${escape(org)} and opens the place in the application to change it. Access is read-only except where a row says otherwise.</p>
-<p class="muted">The console stores no token or connection of any application. Who connected, the last fetch and the scope will come from each application; until then every row says the state is not reported yet. The suite's applications themselves are on the <a href="/admin/o/${escape(org)}/apps">Applications</a> page.</p>
+<p class="muted">The console stores no token or connection of any application. The state, who connected, the last fetch and the scope come from each application that reports them in a summary signed for this console; a row says when its application does not answer or is not asked. The suite's applications themselves are on the <a href="/admin/o/${escape(org)}/apps">Applications</a> page.</p>
 <div class="cards">${cards.join('\n')}</div>
 ${sections.join('\n')}`;
 }

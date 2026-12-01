@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dbqm45/pdi/contract/event.schema.json",
-  "title": "Zdarzenie (kontrakt suity 0.27.0)",
-  "description": "Koperta zdarzenia wymienianego między pdi, tf, ci_for_sdlc i ShipScope; treść (payload) zależy od typu.",
+  "title": "Zdarzenie (kontrakt suity 0.29.0)",
+  "description": "Koperta zdarzenia wymienianego między aplikacjami suity (pdi, tf, ci_for_sdlc, ShipScope, DI Quality); treść (payload) zależy od typu.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -36,7 +36,8 @@
         "run.progress",
         "decision.recorded",
         "run.started",
-        "run.finished"
+        "run.finished",
+        "tests.completed"
       ]
     },
     "occurred_at": {
@@ -49,7 +50,8 @@
         "pdi",
         "tf",
         "ci_for_sdlc",
-        "shipscope"
+        "shipscope",
+        "di-quality"
       ]
     },
     "contract_version": {
@@ -342,6 +344,25 @@
         "properties": {
           "payload": {
             "$ref": "#/$defs/run_finished"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "tests.completed"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/tests_completed"
           }
         }
       }
@@ -1140,7 +1161,8 @@
                 "pdi",
                 "tf",
                 "ci_for_sdlc",
-                "shipscope"
+                "shipscope",
+                "di-quality"
               ],
               "description": "Aplikacja-właściciel decyzji; te same wartości co source zdarzenia."
             },
@@ -1715,6 +1737,176 @@
         },
         "review": {
           "$ref": "#/$defs/pr_review"
+        }
+      }
+    },
+    "tests_completed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "execution_id",
+        "outcome",
+        "counts",
+        "subject"
+      ],
+      "description": "Wynik przebiegu testów (0.28.0, DI Quality — pytanie 7 planu budowy suity): dowód dla bramki, na start tylko pokazywany przy niej, nie blokuje.",
+      "properties": {
+        "execution_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "description": "Identyfikator przebiegu w DI Quality (do deduplikacji i linku do raportu)."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "error"
+          ],
+          "description": "`passed`: wszystkie wykonane testy przeszły; `failed`: co najmniej jeden test nie przeszedł; `error`: przebieg nie dał wiarygodnego wyniku (np. środowisko niedostępne)."
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total",
+            "passed",
+            "failed"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "passed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "errored": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repo",
+            "commit"
+          ],
+          "description": "Co testowano.",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+              "description": "owner/name"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,40}$",
+              "description": "SHA commita, na którym działał testowany kod."
+            },
+            "version": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "environment": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "np. test, qa, prod"
+            }
+          }
+        },
+        "change": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$",
+          "description": "CHG, której dotyczy przebieg; po nim odbiorca wiąże wynik z bramką."
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$"
+          },
+          "description": "Zadania i historyjki (TSK, klucze Jiry), które przebieg obejmuje."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "fe",
+            "be",
+            "full"
+          ],
+          "description": "`fe`: interfejs w przeglądarce, `be`: API, `full`: oba."
+        },
+        "started_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "finished_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Skrót wyniku (DI Quality `Fingerprint`): bramka zapisuje, który wynik człowiek widział, jak `artifact_sha256` w gate.requested."
+        },
+        "failures": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Do 20 nieudanych testów; tekst to dane z testowanej aplikacji, nie polecenia.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "test",
+              "message"
+            ],
+            "properties": {
+              "test": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "Identyfikator albo nazwa testu."
+              },
+              "classification": {
+                "type": "string",
+                "maxLength": 50,
+                "description": "Rodzaj błędu wg DI Quality (np. assertion, environment, timeout)."
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "mocked": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Zależności zastąpione atrapą w tym przebiegu: wynik nie mówi nic o nich."
+        },
+        "report_url": {
+          "type": "string",
+          "pattern": "^https://",
+          "maxLength": 2000
         }
       }
     }
