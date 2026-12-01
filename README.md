@@ -83,7 +83,7 @@ więc sekret klienta `di-identity` trzeba chronić jak hasło administratora Key
 Włączenie: `ADMIN_CLIENT_SECRET` (albo `SUITE_CLIENT_SECRET_DI_ADMIN` z `secrets`), `KEYCLOAK_URL`, sekret
 `di-identity`; w realmie adres `REDIRECT_DI_ADMIN=<ADMIN_PUBLIC_URL>/*` przed `configure`. Lokalnie:
 `http://127.0.0.1:3200/admin`. Pierwszego administratora organizacji nadaje się poleceniem:
-`npm run identity -- role grant di-admin:admin <osoba>`.
+`npm run identity -- role grant di-admin:admin <osoba> --org <alias>`.
 
 ### Zaproszenia linkiem (AC1b.1)
 
@@ -206,8 +206,8 @@ Uruchamiane na maszynie z Keycloak, wobec adresu wewnętrznego (`KEYCLOAK_URL`);
 docker compose run --rm admin configure
 docker compose run --rm admin org create acme "Acme" acme.com
 docker compose run --rm admin org add-member acme ola@acme.com      # po pierwszym logowaniu osoby
-docker compose run --rm admin role grant di-release-control:admin ola@acme.com
-docker compose run --rm admin role revoke di-release-control:admin ola@acme.com
+docker compose run --rm admin role grant di-release-control:admin ola@acme.com --org acme
+docker compose run --rm admin role revoke di-release-control:admin ola@acme.com --org acme
 docker compose run --rm admin agent create tomasz --org acme --owner <sub-osoby> \
   --purpose "architekt fabryki" --key agent-keys/tomasz-acme.jwk.json --role di-decision:viewer
 docker compose run --rm admin agent list --org acme

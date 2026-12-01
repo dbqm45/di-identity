@@ -121,11 +121,22 @@ Odrzucone:
    `client_credentials`. Test na prawdziwym Keycloak: osoba w dwóch organizacjach (role każdej tylko w jej wpisie, nie w
    zwykłym `resource_access`, także w tokenie ID), opuszczenie organizacji, agent, brak claimu bez zakresu; trzy
    przebiegi z rzędu bez błędu.
-4. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
+4. **Konsola** — **zrobione** (`src/keycloak/org-roles.ts`): rola to grupa organizacji o nazwie roli
+   (`di-release:editor`) z tą rolą klienta, robiona przy pierwszym użyciu; konsola, `role grant/revoke … --org` i
+   `agent create` nadają przez nią; strona People pokazuje role tej organizacji i osobno dawne role z całego realmu
+   („suite-wide”, bez przycisku odebrania); posiadacze ról i ostatni admin liczą oba źródła do kroku 6. Znalezione na
+   26.7.5: rola z grupy organizacji nie dopisuje aplikacji do `aud`, więc klient agenta dostaje mapper `aud` każdej
+   aplikacji, w której agent ma rolę (tokeny osób mają `aud` z mappera klienta aplikacji).
+   Pierwotny opis: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
    grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
    ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
    (`npm run identity -- grant …`, agenci) przechodzą na to samo.
-5. **Przeniesienie ról** (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
+5. **Przeniesienie ról** — **zrobione**: `npm run identity -- roles migrate` (na sucho) i `roles migrate apply`
+   (`src/keycloak/migrate-roles.ts`). Bierze tylko role nadane wprost w realmie (posiadaczy przez grupy pomija), daje je
+   w grupach każdej organizacji posiadacza, agentowi dopisuje mapper `aud`, potem zdejmuje rolę z realmu. Osoba bez
+   organizacji zostaje bez zmian („kept realm-wide”), osoby w kilku organizacjach są wypisane do przeglądu; drugie
+   uruchomienie nie ma nic do zrobienia (test na prawdziwym Keycloak 26.7.5).
+   Pierwotny opis — przeniesienie ról (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
    organizacji, do której należy (nikt nie traci dostępu), potem usunięcie przypisania w realmie. Idempotentne; wypisuje
    osoby z więcej niż jedną organizacją do przejrzenia przez admina.
 6. **Wyłączenie starego**: aplikacje przestają czytać zwykły `resource_access`; test na prawdziwym Keycloak, że rola z

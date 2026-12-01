@@ -1,4 +1,5 @@
 import type { Admin } from './admin.ts';
+import { grantMemberRole } from './org-roles.ts';
 
 /**
  * Agents as subjects of the suite (ADR 17 §2.6, DI4): one Keycloak client with a service account per agent definition
@@ -105,11 +106,15 @@ export async function createAgent(admin: Admin, a: AgentInput): Promise<Agent> {
     attributes: { kind: ['agent'], owner: [a.owner], purpose: [a.purpose], review_by: [reviewBy], organization: [a.organization] },
   });
   await admin.call('POST', `${R}/organizations/${org.id}/members`, sa.id);
-  for (const { client, role } of parsed) {
-    const target = (await admin.call<Named[]>('GET', `${R}/clients?clientId=${encodeURIComponent(client)}`))[0];
-    if (!target) throw new Error(`client ${client} does not exist`);
-    const r = await admin.call<Named>('GET', `${R}/clients/${target.id}/roles/${encodeURIComponent(role)}`);
-    await admin.call('POST', `${R}/users/${sa.id}/role-mappings/clients/${target.id}`, [r]);
+  // In the organization only, through its role groups (docs/plan-role-per-organizacja.md). Keycloak adds an
+  // application to `aud` only for roles held directly, not through organization groups (checked on 26.7.5), so the
+  // agent's client names each application it has a role in as an audience; the apps check `aud`.
+  for (const { client, role } of parsed) await grantMemberRole(admin, { realm: a.realm, orgId: org.id, userId: sa.id, role: `${client}:${role}` });
+  for (const client of new Set(parsed.map((p) => p.client))) {
+    await admin.call('POST', `${R}/clients/${id}/protocol-mappers/models`, {
+      name: `audience ${client}`, protocol: 'openid-connect', protocolMapper: 'oidc-audience-mapper',
+      config: { 'included.client.audience': client, 'access.token.claim': 'true', 'introspection.token.claim': 'true' },
+    });
   }
   return { clientId, sub: sa.id, reviewBy };
 }

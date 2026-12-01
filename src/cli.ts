@@ -6,8 +6,9 @@
  *   npm run identity -- secrets --env-file <path>                 # client secrets into an env file (never printed)
  *   npm run identity -- org create <alias> "<name>" [<domain>]
  *   npm run identity -- org add-member <alias> <e-mail | user name | sub>
- *   npm run identity -- role grant <client>:<role> <e-mail | user name | sub>      # e.g. di-release-control:admin
- *   npm run identity -- role revoke <client>:<role> <e-mail | user name | sub>
+ *   npm run identity -- role grant <client>:<role> <e-mail | user name | sub> --org <alias>   # e.g. di-release-control:admin
+ *   npm run identity -- role revoke <client>:<role> <e-mail | user name | sub> --org <alias>  # in that organization only
+ *   npm run identity -- roles migrate [apply]        # realm-wide roles → each organization's role groups (dry run without apply)
  *   npm run identity -- agent create <persona> --org <alias> --owner <sub> --purpose "<text>" --key <public.jwk.json> [--role di-decision:viewer ...]
  *   npm run identity -- agent list --org <alias>
  *   npm run identity -- agent disable <client-id> | agent enable <client-id>
@@ -20,7 +21,9 @@ import { readFileSync } from 'node:fs';
 import { keycloakAdmin } from './keycloak/admin.ts';
 import { createAgent, createOrganization, disableOrganizationAgents, listAgents, setAgentEnabled } from './keycloak/agents.ts';
 import { configure, loadSuite } from './keycloak/configure.ts';
-import { addMember, grantRole, revokeRole } from './keycloak/people.ts';
+import { addMember } from './keycloak/people.ts';
+import { grantOrgRole, revokeOrgRole } from './keycloak/org-roles.ts';
+import { migrateRoles } from './keycloak/migrate-roles.ts';
 import { clientSecrets, writeEnvFile } from './keycloak/secrets.ts';
 
 const need = (name: string): string => {
@@ -82,9 +85,22 @@ async function main(argv: string[]): Promise<void> {
   }
   if (area === 'role' && (action === 'grant' || action === 'revoke')) {
     const [role, who] = positional;
-    if (!role || !who) throw new Error(`usage: role ${action} <client>:<role> <e-mail | user name | sub>`);
-    await (action === 'grant' ? grantRole : revokeRole)(admin, { realm: suite.realm, role, who });
-    console.log(action === 'grant' ? `✓ ${role} granted to ${who}` : `✓ ${role} revoked from ${who}`);
+    if (!role || !who) throw new Error(`usage: role ${action} <client>:<role> <e-mail | user name | sub> --org <alias>`);
+    // Roles per organization (docs/plan-role-per-organizacja.md): a role holds in one organization only.
+    const organization = flag('org');
+    await (action === 'grant' ? grantOrgRole : revokeOrgRole)(admin, { realm: suite.realm, organization, role, who });
+    console.log(action === 'grant' ? `✓ ${role} granted to ${who} in ${organization}` : `✓ ${role} revoked from ${who} in ${organization}`);
+    return;
+  }
+  if (area === 'roles' && action === 'migrate') {
+    // Step 5 of docs/plan-role-per-organizacja.md; a dry run unless `apply` is given.
+    const apply = positional[0] === 'apply';
+    const products = Object.fromEntries(suite.clients.filter((c) => c.clientId !== 'di-identity').map((c) => [c.clientId, c.roles]));
+    const report = await migrateRoles(admin, { realm: suite.realm, products, apply });
+    for (const m of report.moves) console.log(`${apply ? '✓' : '·'} ${m.username}: ${m.role} → ${m.organizations.join(', ')}`);
+    for (const m of report.orphans) console.log(`! ${m.username}: ${m.role} kept realm-wide (in no organization)`);
+    if (report.review.length) console.log(`Review (roles now in several organizations): ${report.review.join(', ')}`);
+    console.log(report.moves.length ? (apply ? `✓ ${report.moves.length} role(s) moved` : `${report.moves.length} role(s) to move; run again with apply`) : '✓ nothing to move');
     return;
   }
   if (area === 'agent' && action === 'create') {

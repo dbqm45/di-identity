@@ -190,7 +190,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       // An application turned off since the invitation was made: its roles are left out (packages).
       const { on } = await onIn(invitation.organization);
       const granted = invitation.roles.filter((r) => !person.roles.includes(r) && !roleOfOffApp(r, on));
-      for (const role of granted) await input.directory.grant(person.id, role);
+      for (const role of granted) await input.directory.grant(invitation.organization, person.id, role);
       await input.store.record({
         organization: invitation.organization, actorSub: identity.sub, actorName: identity.name, kind: 'invitation_accepted',
         subject: `${person.name}: ${invitation.roles.join(', ')}`,
@@ -334,7 +334,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return { person, people };
   };
   const lastAdmin = (people: Person[], id: string) => {
-    const admins = people.filter((p) => p.roles.includes(ADMIN_ROLE));
+    // A legacy realm-wide admin role still makes an admin here until it is migrated (docs/plan-role-per-organizacja.md).
+    const admins = people.filter((p) => p.roles.includes(ADMIN_ROLE) || p.legacyRoles.includes(ADMIN_ROLE));
     return admins.length === 1 && admins[0]!.id === id;
   };
 
@@ -365,7 +366,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       if (action === 'revoke' && role === ADMIN_ROLE && lastAdmin(found.people, id)) {
         return html(reply, 409, refusal('The organization would be left without its last administrator.'));
       }
-      await (action === 'grant' ? input.directory.grant(id, role) : input.directory.revoke(id, role));
+      await (action === 'grant' ? input.directory.grant(org, id, role) : input.directory.revoke(org, id, role));
       await record(session, org, action === 'grant' ? 'role_granted' : 'role_revoked', `${found.person.name}: ${role}`);
       return back(reply, org, 'people');
     });

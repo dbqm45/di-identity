@@ -1,6 +1,7 @@
 import { AdminError, type Admin } from '../keycloak/admin.ts';
 import { listAgents, organizationByAlias, setAgentEnabled } from '../keycloak/agents.ts';
-import { addMember, findPerson, grantRole, revokeRole } from '../keycloak/people.ts';
+import { addMember, findPerson } from '../keycloak/people.ts';
+import { grantMemberRole, orgRoleHolders, revokeMemberRole } from '../keycloak/org-roles.ts';
 import { getOrgProvider, removeOrgProvider, setOrgProvider, setOrgSamlProvider, type OrgProvider } from '../keycloak/org-provider.ts';
 
 export type { OrgProvider };
@@ -15,8 +16,13 @@ export interface Person {
   id: string;
   name: string;
   email: string;
-  /** Product roles as `<client>:<role>`. */
+  /** Product roles in this organization (through its role groups) as `<client>:<role>`. */
   roles: string[];
+  /**
+   * Product roles granted before roles per organization, valid in every organization of the person
+   * (docs/plan-role-per-organizacja.md); `identity roles migrate` (step 5) moves them into the organizations' groups.
+   */
+  legacyRoles: string[];
 }
 
 export interface AgentView {
@@ -43,8 +49,10 @@ export interface Directory {
   /** Adds the person with this `sub` (from an invitation); `added` false when they already were a member. */
   join(organization: string, id: string): Promise<{ person: Person; added: boolean }>;
   remove(organization: string, id: string): Promise<void>;
-  grant(id: string, role: string): Promise<void>;
-  revoke(id: string, role: string): Promise<void>;
+  /** Gives a member a product role in this organization only. */
+  grant(organization: string, id: string, role: string): Promise<void>;
+  /** Takes a product role away in this organization only (a legacy realm-wide role stays until it is migrated). */
+  revoke(organization: string, id: string, role: string): Promise<void>;
   agents(organization: string): Promise<AgentView[]>;
   /**
    * Who of the organization holds each product role (`<client>:<role>`), read per role rather than per person.
@@ -99,13 +107,29 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
     }
     return out.sort();
   };
-  const person = async (m: Member): Promise<Person> => ({ id: m.id, name: nameOf(m), email: m.email ?? '', roles: await rolesOf(m.id) });
+  const isProduct = (role: string) => {
+    const [client, name] = role.split(':');
+    return Boolean(client && name && products[client]?.includes(name));
+  };
+  /** Each member's product roles in the organization, from its role groups. */
+  const orgRolesOf = async (orgId: string): Promise<Map<string, string[]>> => {
+    const byUser = new Map<string, string[]>();
+    for (const [role, ids] of (await orgRoleHolders(admin, realm, orgId)).roles) {
+      if (!isProduct(role)) continue;
+      for (const id of ids) byUser.set(id, [...(byUser.get(id) ?? []), role]);
+    }
+    return byUser;
+  };
+  const person = async (m: Member, inOrg: string[] = []): Promise<Person> => ({
+    id: m.id, name: nameOf(m), email: m.email ?? '', roles: [...inOrg].sort(), legacyRoles: await rolesOf(m.id),
+  });
   return {
     async people(organization) {
       const org = await organizationByAlias(admin, realm, organization);
       const members = await admin.call<Member[]>('GET', `${R}/organizations/${org.id}/members?max=1000&briefRepresentation=false`);
       const people = members.filter((m) => !m.username?.startsWith('service-account-'));
-      return (await Promise.all(people.map(person))).sort((a, b) => a.name.localeCompare(b.name));
+      const inOrg = await orgRolesOf(org.id);
+      return (await Promise.all(people.map((m) => person(m, inOrg.get(m.id))))).sort((a, b) => a.name.localeCompare(b.name));
     },
     async add(organization, email) {
       let found;
@@ -115,22 +139,26 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
         throw new DirectoryError(/is an agent/.test((err as Error).message) ? 'an agent cannot be added as a person' : 'no person with this e-mail has signed in to the suite yet');
       }
       await addMember(admin, { realm, organization, who: found.id });
-      return person(found as Member);
+      const org = await organizationByAlias(admin, realm, organization);
+      return person(found as Member, (await orgRolesOf(org.id)).get(found.id));
     },
     async join(organization, id) {
       const found = await findPerson(admin, realm, id);
       const added = await addMember(admin, { realm, organization, who: found.id });
-      return { person: await person(found as Member), added };
+      const org = await organizationByAlias(admin, realm, organization);
+      return { person: await person(found as Member, (await orgRolesOf(org.id)).get(found.id)), added };
     },
     async remove(organization, id) {
       const org = await organizationByAlias(admin, realm, organization);
       await admin.call('DELETE', `${R}/organizations/${org.id}/members/${id}`);
     },
-    async grant(id, role) {
-      await grantRole(admin, { realm, who: id, role });
+    async grant(organization, id, role) {
+      const org = await organizationByAlias(admin, realm, organization);
+      await grantMemberRole(admin, { realm, orgId: org.id, userId: id, role });
     },
-    async revoke(id, role) {
-      await revokeRole(admin, { realm, who: id, role });
+    async revoke(organization, id, role) {
+      const org = await organizationByAlias(admin, realm, organization);
+      await revokeMemberRole(admin, { realm, orgId: org.id, userId: id, role });
     },
     async agents(organization) {
       return listAgents(admin, realm, organization);
@@ -166,7 +194,19 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
           );
         }),
       );
-      return { roles: Object.fromEntries(entries.flat()), complete };
+      // Holders through the organization's role groups count too (roles per organization); a legacy realm-wide
+      // holder stays counted until migrated (step 5), since the token still gives that role here in the transition.
+      const grouped = await orgRoleHolders(admin, realm, org.id);
+      const roles = Object.fromEntries(entries.flat()) as Record<string, RoleHolders>;
+      for (const [role, ids] of grouped.roles) {
+        const h = roles[role];
+        if (!h) continue;
+        for (const id of ids) {
+          if (people.has(id) && !h.people.includes(id)) h.people.push(id);
+          if (agents.has(id) && !h.agents.includes(id)) h.agents.push(id);
+        }
+      }
+      return { roles, complete: complete && grouped.complete };
     },
     async setAgent(clientId, enabled) {
       await setAgentEnabled(admin, realm, clientId, enabled);

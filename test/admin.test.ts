@@ -57,13 +57,13 @@ function fakeIssuer() {
 function fakeDirectory() {
   const people = new Map<string, Person[]>([
     ['acme', [
-      { id: ADMIN_SUB, name: 'Adm Test', email: 'adm@acme.test', roles: ['di-admin:admin'] },
-      { id: 'p-ola', name: 'Ola Test', email: 'ola@acme.test', roles: ['di-release:editor'] },
+      { id: ADMIN_SUB, name: 'Adm Test', email: 'adm@acme.test', roles: ['di-admin:admin'], legacyRoles: [] },
+      { id: 'p-ola', name: 'Ola Test', email: 'ola@acme.test', roles: ['di-release:editor'], legacyRoles: [] },
     ]],
-    ['globex', [{ id: 'p-gx', name: 'Gx Person', email: 'gx@globex.test', roles: [] }]],
+    ['globex', [{ id: 'p-gx', name: 'Gx Person', email: 'gx@globex.test', roles: [], legacyRoles: [] }]],
   ]);
-  const known = new Map([['nowa@acme.test', { id: 'p-new', name: 'Nowa Osoba', email: 'nowa@acme.test', roles: [] as string[] }]]);
-  const byId = new Map([['p-join', { id: 'p-join', name: 'Zaproszona Osoba', email: '', roles: [] as string[] }]]);
+  const known = new Map<string, Person>([['nowa@acme.test', { id: 'p-new', name: 'Nowa Osoba', email: 'nowa@acme.test', roles: [], legacyRoles: [] }]]);
+  const byId = new Map<string, Person>([['p-join', { id: 'p-join', name: 'Zaproszona Osoba', email: '', roles: [], legacyRoles: [] }]]);
   const agents = new Map<string, AgentView[]>([
     ['acme', [{ clientId: 'agent-tomasz-acme', owner: ADMIN_SUB, reviewBy: '2027-02-20', enabled: true }]],
     ['globex', [{ clientId: 'agent-x-globex', owner: 'p-gx', reviewBy: '2027-02-20', enabled: true }]],
@@ -71,6 +71,7 @@ function fakeDirectory() {
   // Product roles of the agents' service accounts (never admin, DI4).
   const agentRoles = new Map<string, string[]>([['agent-tomasz-acme', ['di-release:viewer', 'di-decision:viewer']], ['agent-x-globex', ['di-release:viewer']]]);
   const all = () => [...people.values()].flat();
+  const grantLog: string[] = [];
   const domains = new Map([['acme', ['acme.test']], ['globex', ['globex.test']]]);
   const providers = new Map<string, { alias: string; kind: 'oidc' | 'saml'; issuer: string; clientId: string; metadataUrl: string; domain: string; secret: string }>();
   const directory: Directory = {
@@ -91,8 +92,9 @@ function fakeDirectory() {
       return { person: p, added: true };
     },
     async remove(org, id) { people.set(org, people.get(org)!.filter((p) => p.id !== id)); },
-    async grant(id, role) { const p = all().find((x) => x.id === id)!; if (!p.roles.includes(role)) p.roles.push(role); },
-    async revoke(id, role) { const p = all().find((x) => x.id === id)!; p.roles = p.roles.filter((r) => r !== role); },
+    // Roles per organization: a grant or revoke touches only the person's entry in that organization.
+    async grant(org, id, role) { grantLog.push(`${org} ${id} +${role}`); const p = people.get(org)!.find((x) => x.id === id)!; if (!p.roles.includes(role)) p.roles.push(role); },
+    async revoke(org, id, role) { grantLog.push(`${org} ${id} -${role}`); const p = people.get(org)!.find((x) => x.id === id)!; p.roles = p.roles.filter((r) => r !== role); },
     async agents(org) { return structuredClone(agents.get(org) ?? []); },
     async roleHolders(org) {
       const roles: Record<string, RoleHolders> = {};
@@ -124,7 +126,7 @@ function fakeDirectory() {
     async removeProvider(org) { return providers.delete(org); },
     async setAgent(clientId, enabled) { for (const list of agents.values()) for (const a of list) if (a.clientId === clientId) a.enabled = enabled; },
   };
-  return { directory, people, agents, providers };
+  return { directory, people, agents, providers, grantLog };
 }
 
 function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource } = {}) {
@@ -914,4 +916,27 @@ test('AP-03: an application that is off has its roles neither offered, granted, 
   const joined = await join(app, issuer, link);
   assert.equal(joined.statusCode, 200);
   assert.deepEqual(people.get('acme')!.find((p) => p.id === JOIN_SUB)!.roles, [], 'the invitation made before the application was turned off gives none of its roles');
+});
+
+// --- Roles per organization (docs/plan-role-per-organizacja.md, step 4) ---
+
+test('AR-01: a role is granted and taken away in the organization of the page only; a suite-wide role shows apart', async () => {
+  const { app, issuer, grantLog, people } = setup();
+  const { session } = await signIn(app, issuer);
+  people.get('acme')!.find((p) => p.id === 'p-ola')!.legacyRoles = ['di-release:admin'];
+  const page = await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } });
+  assert.match(page.body, /di-release:admin <span class="muted">\(suite-wide\)<\/span>/);
+  assert.doesNotMatch(page.body, /name="role" value="di-release:admin"/, 'a suite-wide role has no button to take it away here');
+  const csrf = csrfOf(page.body);
+  assert.equal((await post(app, '/admin/o/acme/people/p-ola/grant', session!, { csrf, role: 'di-admin:admin' })).statusCode, 303);
+  assert.equal((await post(app, '/admin/o/acme/people/p-ola/revoke', session!, { csrf, role: 'di-release:editor' })).statusCode, 303);
+  assert.deepEqual(grantLog, ['acme p-ola +di-admin:admin', 'acme p-ola -di-release:editor']);
+});
+
+test('AR-02: an admin through a suite-wide role still counts, so the last per-organization admin can be taken away', async () => {
+  const { app, issuer, people } = setup();
+  const { session } = await signIn(app, issuer);
+  people.get('acme')!.find((p) => p.id === 'p-ola')!.legacyRoles = ['di-admin:admin'];
+  const csrf = csrfOf((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } })).body);
+  assert.equal((await post(app, `/admin/o/acme/people/${ADMIN_SUB}/revoke`, session!, { csrf, role: 'di-admin:admin' })).statusCode, 303);
 });
