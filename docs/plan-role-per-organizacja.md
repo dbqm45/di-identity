@@ -1,0 +1,114 @@
+# Role per organizacja — plan
+
+Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); kroki do zrobienia. Źródło: ryzyko z AC1 ([plan](plan-admin-console.md),
+„Ryzyka”) i ograniczenie z pakietów ([plan](plan-admin-console-packages.md)).
+
+## Problem
+
+Rola w aplikacji (np. `di-release:editor`) jest dziś rolą klienta przypisaną **osobie w całym realmie**. Osoba w dwóch
+organizacjach ma te same role w obu. Skutki:
+
+- Ktoś, kto jest adminem DI Release w `acme`, jest nim też w `globex`, choć `globex` mu tego nie dało.
+- `di-admin:admin` w tokenie daje dostęp do konsoli **każdej** organizacji z tokenu: admin `acme`, który jest zwykłym
+  członkiem `globex`, zarządza też ludźmi `globex`. To najpoważniejszy skutek.
+- Konsola liczy posiadaczy ról jako członków organizacji z rolą w realmie. Wyłączenie aplikacji (pakiety) blokuje
+  więc osoba, która ma rolę z powodu innej organizacji.
+
+Dopóki każda osoba jest w jednej organizacji, nic z tego nie występuje. Przed drugą organizacją na serwerze trzeba to
+zamknąć.
+
+## Co sprawdziłem (Keycloak 26.7.5, lokalnie, 2026-12-01)
+
+Keycloak od 26.7 ma **grupy organizacji z rolami** („Automatic role inheritance through organization groups” w notach
+26.7.0). Sprawdzone na żywo:
+
+1. Grupę organizacji tworzy, mapuje na nią rolę klienta i dodaje do niej członka **tylko API organizacji**
+   (`POST /organizations/{id}/groups`, `POST /organizations/{id}/groups/{g}/role-mappings/clients/{client}`,
+   `PUT /organizations/{id}/groups/{g}/members/{user}`). Ścieżki zwykłych grup odpowiadają 400 („Cannot manage
+   organization related group via non Organization API”).
+2. Z mapperem `oidc-organization-group-membership-mapper` (opcja „Add group role mappings”) token niesie role **per
+   organizacja**:
+   `organization: { acme: { resource_access: { "di-release": { roles: ["editor"] } }, groups: [...] }, globex: {...} }`.
+3. Role z grup organizacji **nie trafiły** do zwykłego `resource_access` (26.7.5). Dokumentacja Keycloak mówi co
+   innego („automatically included in realm_access and resource_access”), więc aplikacje nie mogą na tym polegać:
+   czytają tylko zagnieżdżony claim, a test na prawdziwym Keycloaku pilnuje, że zwykły `resource_access` nie ma ról
+   z grup.
+4. Z tym mapperem claim `organization` zmienia kształt z listy aliasów na obiekt po aliasie (zmiana `claim.name`
+   mappera nie zadziałała). Zwykły zakres `organization` daje pusty obiekt; trzeba prosić o `organization:<alias>`
+   albo `organization:*`.
+5. Agent (konto usługowe) może być członkiem grupy organizacji; jego token (`client_credentials`) ma role tak samo.
+6. Usunięcie osoby z organizacji zabiera jej role tej organizacji; role w innych zostają.
+7. Konsola może czytać posiadaczy roli per organizacja wprost: `GET /organizations/{id}/groups/{g}/members`.
+
+Sprawdzone też na realmie z `configure` (26.7.5): konto usługowe konsoli (`manage-realm`, `manage-users`,
+`manage-clients`) tworzy grupy organizacji, mapuje na nie role i dodaje członków bez nowych ról. Opcja mappera to
+`addGroupRoleMappings`; mapper grup nie ma własnej nazwy claimu i dopisuje do claimu mappera członkostwa
+(`organization`). Podgląd tokenu w konsoli Keycloak (`evaluate-scopes`) dawał niespójne wyniki dla zakresów
+organizacji, więc kształt claimu w prawdziwym logowaniu (kod, `client_credentials`, token ID dla DI Release Control)
+sprawdza krok 2 testem na prawdziwym Keycloaku, nie podglądem.
+
+### Prawdziwe tokeny (hasło testowe, jak w `test/keycloak.test.ts`; 26.7.5, realm z `configure`)
+
+Osoba w `acme` (grupa z `di-release:editor`) i w `globex` (grupa z `di-release:viewer`):
+
+| Gdzie mapper grup | `openid` | `organization:*` | `organization:acme` |
+|---|---|---|---|
+| bez mappera (dziś) | brak `organization` | brak | `["acme"]` |
+| zakres `suite-identity` (z mapperem członkostwa) | `{}` | `{ acme: { resource_access: … editor }, globex: { … viewer } }` | `{}` |
+| wbudowany zakres `organization` | brak | `{}` | `{}` |
+
+Wnioski:
+- Dziś osoba w **dwóch** organizacjach nie dostaje `organization` bez prośby o konkretną organizację, więc aplikacje
+  sprawdzające członkostwo już teraz by ją odrzuciły; aplikacje i tak muszą prosić o zakres organizacji.
+- Działa wariant: mapper grup w `suite-identity`, aplikacja prosi o `organization:*` i czyta
+  `organization[<swój alias>].resource_access.<klient>.roles`; tak samo w tokenie ID (DI Release Control).
+- `organization:<alias>` z mapperem grup daje pusty obiekt (26.7.5), a wynik zależy od miejsca i kolejności mapperów,
+  więc krok 2 przypina wybrany wariant testem na prawdziwym Keycloaku (osoba w dwóch organizacjach, agent, token ID),
+  a przy każdej zmianie wersji Keycloak test to sprawdza.
+
+## Propozycja: grupy organizacji z rolami (Keycloak ≥ 26.7)
+
+W każdej organizacji grupa na rolę aplikacji, np. `/di-release/editor`. Rolę dostaje się przez członkostwo w grupie
+tej organizacji, nigdy przez przypisanie w realmie. Aplikacja czyta role **tylko** ze swojej organizacji:
+`organization.<alias>.resource_access.<client>.roles`.
+
+Odrzucone:
+- **Rozszerzenie Keycloak (SPI) z własnym claimem.** Kod w Javie w Keycloak, wbrew zasadzie „Keycloak tylko przez jego
+  REST API”.
+- **Realm na organizację.** Osoba w dwóch organizacjach miałaby dwa konta, a suita ma jedno logowanie.
+- **Token na organizację (`organization:<alias>`) z dzisiejszymi rolami.** Zawęża członkostwo, nie role.
+- **Zostać przy jednej organizacji na osobę.** Tanie, ale wymusza osobne konta i nie naprawia konsoli, gdy ktoś
+  jednak wejdzie do drugiej organizacji.
+
+## Kroki
+
+1. **Keycloak 26.4 → 26.7** w di-identity (`compose.yaml`, CI) i di-deploy — **zrobione**: testy na prawdziwym
+   Keycloak 26.7.5 przechodzą; na suicie z próby generalnej baza Keycloak zaktualizowała się przy starcie, `configure`
+   przeszedł, `smoke.sh` 15/15, strona logowania realmu dla klientów `di-release` i `di-admin`.
+2. **`configure`**: mapper grup organizacji z rolami (`addGroupRoleMappings`) w zakresie `suite-identity`; klienci
+   produktów mają zakres `organization` jako opcjonalny, a aplikacje proszą o `openid organization:*`. Test na prawdziwym
+   Keycloak przypina tabelę wyżej. Zwykły `resource_access` z ról realmu zostaje do kroku 6 (okres przejściowy).
+3. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
+   grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
+   ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
+   (`npm run identity -- grant …`, agenci) przechodzą na to samo.
+4. **Przeniesienie ról** (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
+   organizacji, do której należy (nikt nie traci dostępu), potem usunięcie przypisania w realmie. Idempotentne; wypisuje
+   osoby z więcej niż jedną organizacją do przejrzenia przez admina.
+5. **Aplikacje** czytają role z claimu swojej organizacji (każda zna swoją: `PDI_SUITE_ORGANIZATION`,
+   `CI_SUITE_ORGANIZATION`, `OIDC_ORGANIZATION`, `tenants.suite_organization` w ShipScope): najpierw szablon
+   `di-service-template` (`requireRole`), potem di-identity, DI Definition, DI Release Control, ShipScope
+   (`suiteRole()` per powiązana przestrzeń), pdi (konsola i MCP), DI Channels. Na czas przejścia aplikacja przyjmuje
+   obie postaci claimu `organization` (lista albo obiekt) i — tylko w jednym wydaniu — role ze zwykłego
+   `resource_access`, gdy zagnieżdżonych brak.
+6. **Wyłączenie starego**: koniec czytania zwykłego `resource_access`, test na prawdziwym Keycloaku, że rola z innej
+   organizacji nie daje dostępu (osoba admin w `acme`, viewer w `globex` → w `globex` tylko viewer, także w konsoli).
+   Kontrakt (`dbqm45/di-contract`) dostaje opis claimu ról, jeśli inne usługi mają go czytać.
+
+Kolejność wdrożenia: 1 → 2 → 3 i 4 razem → 5 (aplikacja po aplikacji, każda działa w okresie przejściowym) → 6.
+
+## Decyzje właściciela (2026-12-01)
+
+1. **Kierunek**: grupy organizacji z rolami na Keycloak 26.7 — **tak**.
+2. **Osoby z kilkoma organizacjami**: role do każdej ich organizacji, admin przegląda listę — **tak**.
+3. **Kiedy**: przed uruchomieniem na serwerze — **tak**.

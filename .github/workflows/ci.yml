@@ -45,12 +45,12 @@ jobs:
         env:
           TITLE: ${{ github.event.pull_request.title }}
       # A real Keycloak for test/keycloak.test.ts (the suite realm is configured by the test itself).
-      - name: Start Keycloak 26.4
+      - name: Start Keycloak 26.7
         if: github.event.action != 'edited'
         run: |
           docker run -d --name keycloak -p 8080:8080 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
-            keycloak/keycloak:26.4 start-dev
+            keycloak/keycloak:26.7 start-dev
       - if: github.event.action != 'edited'
         run: npm ci
       - if: github.event.action != 'edited'

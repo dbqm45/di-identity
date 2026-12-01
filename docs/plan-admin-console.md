@@ -60,7 +60,7 @@ org add-member`, `role grant`, `agent disable-all`), dostaje ekran.
 - Konto usługowe z `manage-users` może zmienić każdą osobę realmu; ograniczenie do organizacji robi kod konsoli
   (sprawdza organizację z sesji przy każdej zmianie) — testy muszą pokryć próbę zmiany osoby spoza organizacji.
 - Role w produktach są dziś realmowe dla osoby, nie per organizacja: osoba w dwóch organizacjach ma te same role
-  w obu. Wystarczy przy jednej organizacji na osobę (dziś); inaczej — osobna decyzja.
+  w obu. Wystarczy przy jednej organizacji na osobę (dziś); inaczej — osobna decyzja. Plan: [role per organizacja](plan-role-per-organizacja.md).
 
 ## Co wyszło przy wdrożeniu (2026-11-25)
 
