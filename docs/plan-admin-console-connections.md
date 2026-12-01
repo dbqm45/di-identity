@@ -1,11 +1,11 @@
 # Admin Console: Connections — plan
 
-Stan: 2026-12-01, projekt ekranu bez kodu. Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
+Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); krok 1 w budowie. Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
 „Connections” w menu konsoli (projekt „DI Suite — wspólny design v3”, plansza „DI Admin Console: połączone narzędzia”).
 Strona Applications (krok 1 AC2, [plan](plan-admin-console-ac2.md)) pokazuje aplikacje suity; Connections pokazuje
 **narzędzia zewnętrzne**, z których te aplikacje czytają.
 
-**Zasada (właściciel, 2026-12-01): każda aplikacja działa sama**, jak Photoshop poza Adobe Creative Cloud. Połączenie
+**Zasada (właściciel, 2026-12-01, decyzja DS2 w `dbqm45/pdi` `docs/decyzje.md`): każda aplikacja działa sama**, jak Photoshop poza Adobe Creative Cloud. Połączenie
 z narzędziem należy więc do aplikacji: ma je, odnawia i odwołuje sama, także bez di-identity i bez konsoli. Konsola
 niczego nie przechowuje za aplikację; gdy aplikacja jest w suicie, konsola pokazuje jej połączenia i prowadzi do nich,
 a gdy jej w suicie nie ma, aplikacja nic nie traci.
@@ -57,11 +57,8 @@ celem z tokenami całej organizacji).
 Cena zasady: Atlassian zostaje połączony dwa razy (DI Release i DI Definition), dwie zgody. Krok 1 pokazuje to
 wprost, krok 2 sprowadza to do jednego kliknięcia admina.
 
-## Pytania do właściciela
+## Decyzje właściciela (2026-12-01)
 
-1. Krok 1 w tej postaci (przegląd z linkami, stan od aplikacji tylko wtedy, gdy aplikacja jest w suicie)?
-   Rekomendacja: tak.
-2. Krok 2 („połącz raz”, który uruchamia zgody w aplikacjach) teraz czy po pierwszych miesiącach na serwerze?
-   Rekomendacja: później, gdy będzie wiadomo, ile organizacji i jak często zgody wygasają.
-3. Miro: pokazywać jako „niedostępne” czy ukryć, dopóki żadna aplikacja go nie czyta? Rekomendacja: pokazywać —
-   menu boczne aplikacji już je pokazuje.
+1. Krok 1 w tej postaci (przegląd z linkami, stan od aplikacji tylko wtedy, gdy aplikacja jest w suicie): **tak**.
+2. Krok 2 („połącz raz”): **później**, gdy będzie wiadomo, ile organizacji i jak często zgody wygasają.
+3. Miro: **pokazywać** jako „niedostępne”, dopóki żadna aplikacja go nie czyta.
