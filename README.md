@@ -121,7 +121,7 @@ aplikacji „On”/„Off” i przycisk „Turn off”/„Turn on”, nad kartam
 Quality gate) z tym, co organizacja ma włączone. „Włączona” znaczy tylko, że konsola oferuje role aplikacji ludziom
 tej organizacji: aplikacja sama działa dalej (DS2). Organizacja bez wyboru ma włączone wszystko; baza pamięta tylko
 wyłączone (`admin_applications_off`). DI Channels wymaga DI Definition lub DI Decision. Wyłączenie wymaga, by nikt z
-organizacji nie miał roli w aplikacji (role są dziś realmowe), a DI Admin Console jest zawsze włączona. Każda zmiana
+organizacji nie miał roli w aplikacji (w grupach ról tej organizacji), a DI Admin Console jest zawsze włączona. Każda zmiana
 idzie do dziennika (`app_turned_off`, `app_turned_on`).
 
 ### Połączone narzędzia (Connections, krok 1 i 1b)
