@@ -290,9 +290,11 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
       if (!sid) throw new Error(`client scope ${name} does not exist in realm ${suite.realm}`);
       if (!have.some((s) => s.name === name)) await admin.call('PUT', `${R}/clients/${id}/default-client-scopes/${sid}`);
     }
-    // Optional scopes: only `offline_access`, and only with `offlineSession` (MCP clients ask for it, SEP-2207); its
-    // offline session ends by the limits above. `phone`, `address` and the other realm defaults are not for products (DI3).
-    const wantOptional = new Set(c.offlineSession ? ['offline_access'] : []);
+    // Optional scopes: `organization` (apps ask for `organization:*` to get each organization's roles,
+    // docs/plan-role-per-organizacja.md) and `offline_access` only with `offlineSession` (MCP clients ask for it,
+    // SEP-2207); its offline session ends by the limits above. `phone`, `address` and the other realm defaults are not
+    // for products (DI3).
+    const wantOptional = new Set(['organization', ...(c.offlineSession ? ['offline_access'] : [])]);
     const haveOptional = await admin.call<Named[]>('GET', `${R}/clients/${id}/optional-client-scopes`);
     for (const s of haveOptional) if (!wantOptional.has(s.name ?? '')) await admin.call('DELETE', `${R}/clients/${id}/optional-client-scopes/${s.id}`);
     for (const name of wantOptional) {

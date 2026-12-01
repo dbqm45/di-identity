@@ -210,6 +210,24 @@ test('AC-03: without di-admin:admin, or as a person of no organization, the cons
   assert.equal(noOrg.session, undefined);
 });
 
+test('AC-03b: roles per organization: the console opens only the organizations where the person is its admin', async () => {
+  const { app, issuer } = setup();
+  const start = await app.inject({ url: '/admin/login' });
+  assert.equal(new URL(String(start.headers.location)).searchParams.get('scope'), 'openid profile email organization:*');
+  // An admin of acme who is only a member (no console role) of globex, as Keycloak 26.7 puts it in the token.
+  issuer.state.next = token({
+    aud: ['di-admin'], azp: 'di-admin', sub: ADMIN_SUB, name: 'Adm Test', resource_access: {},
+    organization: { acme: { resource_access: { 'di-admin': { roles: ['admin'] } } }, globex: { groups: [] } },
+  });
+  const { back, session } = await signIn(app, issuer);
+  assert.equal(back.statusCode, 302);
+  assert.equal((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } })).statusCode, 200);
+  assert.equal((await app.inject({ url: '/admin/o/globex/people', headers: { cookie: session! } })).statusCode, 404);
+  // An admin of no organization of the token gets no session.
+  issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub: ADMIN_SUB, name: 'Adm Test', resource_access: {}, organization: { globex: { groups: [] } } });
+  assert.equal((await signIn(app, issuer)).back.statusCode, 403);
+});
+
 test('AC-04: another organization is not there: pages and changes answer 404', async () => {
   const { app, issuer, people } = setup();
   const { session } = await signIn(app, issuer);

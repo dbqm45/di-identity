@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TokenError, bearer, createVerifier, discoveryJwks } from '../src/auth/oidc.ts';
+import { TokenError, bearer, createVerifier, discoveryJwks, rolesIn } from '../src/auth/oidc.ts';
 import { AUDIENCE, ISSUER, JWKS, agentToken, serviceToken, token } from './helpers.ts';
 
 const verifier = (over: Partial<Parameters<typeof createVerifier>[0]> = {}) =>
@@ -109,4 +109,29 @@ test('service tokens of applications not listed are refused; a look-alike is not
   await rejects(serviceToken('di-release'), /may not call this service/, verifier({ serviceClients: ['di-channels'] }));
   // client_id without the service-account user name is treated as a person token issued to another app.
   await rejects(token({ azp: 'di-channels', client_id: 'di-channels' }), /issued to another application/, verifier({ serviceClients: ['di-channels'] }));
+});
+
+// Roles per organization (dbqm45/di-identity docs/plan-role-per-organizacja.md), the claim shape checked on Keycloak 26.7.5.
+test('roles per organization come from organization.<alias>.resource_access, only for this application', async () => {
+  const id = await verifier().verify(token({
+    organization: {
+      acme: { resource_access: { [AUDIENCE]: { roles: ['editor'] }, other: { roles: ['admin'] } }, groups: ['/di-example-editor'] },
+      globex: { groups: [] },
+    },
+    resource_access: { account: { roles: ['view-profile'] } },
+  }));
+  assert.deepEqual(id.organizations, ['acme', 'globex']);
+  assert.deepEqual(id.organizationRoles, { acme: ['editor'], globex: [] });
+  assert.deepEqual(rolesIn(id, 'acme'), ['editor']);
+  assert.deepEqual(rolesIn(id, 'globex'), []);
+  assert.deepEqual(rolesIn(id, 'initech'), [], 'not a member');
+});
+
+test('while the suite moves to roles per organization, an organization without its own roles falls back to the realm-wide ones', async () => {
+  const listed = await verifier().verify(token());
+  assert.equal(listed.organizationRoles, undefined);
+  assert.deepEqual(rolesIn(listed, 'acme'), ['editor']);
+  assert.deepEqual(rolesIn(listed, 'globex'), [], 'never outside the organizations of the token');
+  const objectOnly = await verifier().verify(token({ organization: { acme: { id: '1' } } }));
+  assert.deepEqual(rolesIn(objectOnly, 'acme'), ['editor']);
 });

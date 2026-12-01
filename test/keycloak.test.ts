@@ -166,10 +166,17 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual([...(c.redirectUris as string[])].sort(), ['http://127.0.0.1:33418/callback', 'http://localhost:33418/callback']);
     const scopes = (await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/default-client-scopes`)).map((s) => s.name);
     assert.ok(!scopes.includes('email'));
-    // MCP clients ask for offline_access (SEP-2207): only that optional scope, with a short offline session (owner's
-    // decision 2026-11-25: 24 h without use, 14 days at most); no phone, address or other realm default.
+    // MCP clients ask for offline_access (SEP-2207), with a short offline session (owner's decision 2026-11-25: 24 h
+    // without use, 14 days at most), and for organization:* (roles per organization, docs/plan-role-per-organizacja.md);
+    // no phone, address or other realm default.
     const optional = await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/optional-client-scopes`);
-    assert.deepEqual(optional.map((s) => s.name), ['offline_access']);
+    assert.deepEqual(optional.map((s) => s.name).sort(), ['offline_access', 'organization']);
+    // Every product client keeps the organization scope its app asks for (organization:*).
+    for (const product of suite.clients.filter((p) => p.clientId !== 'di-identity')) {
+      const [pc] = await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=${product.clientId}`);
+      const names = (await admin.call<{ name: string }[]>('GET', `${R}/clients/${pc!.id}/optional-client-scopes`)).map((s) => s.name);
+      assert.ok(names.includes('organization'), `${product.clientId} has the organization scope`);
+    }
     assert.equal((c.attributes as Record<string, string>)['client.offline.session.idle.timeout'], '86400');
     assert.equal((c.attributes as Record<string, string>)['client.offline.session.max.lifespan'], '1209600');
     const realm = await admin.call<{ offlineSessionMaxLifespanEnabled: boolean }>('GET', R);

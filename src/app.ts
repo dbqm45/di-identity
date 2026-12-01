@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { TokenError, bearer, type Identity, type Verifier } from './auth/oidc.ts';
+import { TokenError, bearer, rolesIn, type Identity, type Verifier } from './auth/oidc.ts';
 import { envelopeProblems, type Event, type Vocabulary } from './events/envelope.ts';
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, signatureProblem } from './events/signature.ts';
 import type { EventStore } from './events/store.ts';
@@ -123,7 +123,22 @@ export function requireService() {
   };
 }
 
-/** After `requireIdentity`: accepts only people with one of the roles of this application. */
+/**
+ * After `requireIdentity`: accepts only identities with one of the roles of this application in the organization
+ * `organizationOf` names for this request (a route parameter, the service's own organization…); 403 when it names
+ * none. Prefer it to `requireRole`, whose roles are realm-wide.
+ */
+export function requireRoleIn(organizationOf: (request: FastifyRequest) => string | undefined, ...roles: string[]) {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const organization = organizationOf(request);
+    const held = request.identity && organization ? rolesIn(request.identity, organization) : [];
+    if (!held.some((r) => roles.includes(r))) {
+      await reply.code(403).send({ error: `needs one of the roles in this organization: ${roles.join(', ')}` });
+    }
+  };
+}
+
+/** After `requireIdentity`: accepts only people with one of the roles of this application (realm-wide roles). */
 export function requireRole(...roles: string[]) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     if (!request.identity?.roles.some((r) => roles.includes(r))) {
