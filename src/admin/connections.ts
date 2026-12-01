@@ -96,17 +96,42 @@ export const connectedSeveralTimes = (tools: ToolView[]): ToolView[] => tools.fi
 export const writeExceptions = (tools: ToolView[]): { tool: ToolView; use: ToolConnection }[] =>
   tools.flatMap((tool) => tool.uses.filter((u) => u.access === 'write').map((use) => ({ tool, use })));
 
+/** What a scope counts, as the suite contract names it (contract/connections-summary.schema.json). */
+export type ScopeUnit = 'repositories' | 'boards' | 'projects' | 'spaces' | 'files' | 'apis' | 'workspaces' | 'channels';
+
 /**
- * The live state of one application's connection to one tool. Step 1 knows none: every row is `unknown`. Step 1b
- * adds what each application reports from its signed summary (`GET /api/connections/summary`, X-DI-Signature):
- * state, who connected (a name), scope as counts (e.g. 12 repositories) and the last fetch; never a token.
+ * One connection as its application reports it in its signed summary (step 1b, `GET /api/suite/connections`, contract
+ * 0.29.0 `connections-summary`): the state, the scope as counts (e.g. 12 repositories), who connected (a name), when,
+ * the last fetch and a short error. Never a token.
  */
-export type ConnectionState = { kind: 'unknown' };
+export interface ReportedConnection {
+  kind: 'connected' | 'not_connected' | 'error' | 'expired';
+  scope?: { count: number; unit: ScopeUnit };
+  connectedBy?: string;
+  connectedAt?: string;
+  lastFetchAt?: string;
+  error?: string;
+  /** In how many places of the application (e.g. ShipScope workspaces) the connection exists for the organization. */
+  places?: number;
+}
+
+/**
+ * The live state of one application's connection to one tool:
+ * - `unknown`: the console does not ask this application (no address or no connections secret configured);
+ * - `unavailable`: it asked, and the answer failed or was not valid (`reason` is the console's own short text, never
+ *   the application's body);
+ * - `not_reported`: the application answered but does not report this tool;
+ * - otherwise what the application reported.
+ */
+export type ConnectionState = { kind: 'unknown' } | { kind: 'unavailable'; reason: string } | { kind: 'not_reported' } | ReportedConnection;
+
+/** A state the admin should look at: the last fetch failed, or the consent expired. */
+export const needsAttention = (state: ConnectionState | undefined): boolean => state?.kind === 'error' || state?.kind === 'expired';
 
 /** The seam step 1b fills: the states of an organization's connections, by `stateKey(app, tool)`. */
 export type ConnectionStateSource = (organization: string) => Promise<Record<string, ConnectionState>>;
 
 export const stateKey = (app: string, tool: string): string => `${app}:${tool}`;
 
-/** Step 1: no application reports its state yet, and the console asks none. */
+/** No application reports its state, and the console asks none (no application configured, and the tests' default). */
 export const statesNotReported: ConnectionStateSource = async () => ({});

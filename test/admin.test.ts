@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
 import { DirectoryError, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
 import { suiteApplications, type Application } from '../src/admin/apps.ts';
-import { suiteConnections, TOOLS, type ToolView } from '../src/admin/connections.ts';
+import { suiteConnections, TOOLS, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
+import { applicationConnectionStates, reportingApps } from '../src/admin/connection-states.ts';
+import { fakeApp, summary, type FakeApp } from './fake-app.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
 import { buildApp } from '../src/app.ts';
@@ -125,7 +127,7 @@ function fakeDirectory() {
   return { directory, people, agents, providers };
 }
 
-function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[] } = {}) {
+function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -138,6 +140,7 @@ function setup(options: { now?: () => number; applications?: Application[]; conn
     verifier: createVerifier({ issuer: ISSUER, audience: 'di-admin', fetchJwks: async () => JWKS }),
     store, directory: dir.directory, products: PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}),
     connections: options.connections ?? suiteConnections({}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
+    ...(options.connectionStates ? { connectionStates: options.connectionStates } : {}),
   });
   return { app, issuer, store, ...dir };
 }
@@ -691,4 +694,111 @@ test('AC-39: names and texts of the catalogue are escaped', async () => {
   assert.doesNotMatch(body, /<img|<script|data-tool="x"><b/);
   assert.match(body, /data-tool="x&quot;&gt;&lt;b"/);
   assert.match(body, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
+});
+
+// --- Connections step 1b: the state each application reports in its signed summary ---
+
+const RELEASE_SECRET = 'release-connections-secret-0123456789abcdef';
+const DEFINITION_SECRET = 'definition-connections-secret-0123456789abcdef';
+const fakeApps: FakeApp[] = [];
+after(async () => {
+  await Promise.all(fakeApps.map((s) => s.close()));
+});
+
+/** DI Release and DI Definition answering on 127.0.0.1, configured as the server configures them (APP_URL_… and CONNECTIONS_SECRET_…). */
+async function reportingSetup(release: Parameters<typeof fakeApp>[1], definition: Parameters<typeof fakeApp>[1], extraEnv: NodeJS.ProcessEnv = {}) {
+  const r = await fakeApp(RELEASE_SECRET, release);
+  const d = await fakeApp(DEFINITION_SECRET, definition);
+  fakeApps.push(r, d);
+  const env = {
+    APP_URL_DI_RELEASE: r.base, CONNECTIONS_SECRET_DI_RELEASE: RELEASE_SECRET,
+    APP_URL_DI_DEFINITION: d.base, CONNECTIONS_SECRET_DI_DEFINITION: DEFINITION_SECRET,
+    ...extraEnv,
+  };
+  const connections = suiteConnections(env);
+  const logs: string[] = [];
+  const connectionStates = applicationConnectionStates({ tools: connections, apps: reportingApps(connections, env).apps, timeoutMs: 200, log: (m, f) => logs.push(JSON.stringify([m, f])) });
+  const ctx = setup({ connections, connectionStates });
+  const { session } = await signIn(ctx.app, ctx.issuer);
+  const load = async () => (await ctx.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session! } })).body;
+  return { release: r, definition: d, load, logs };
+}
+
+test('AC-40: the State column shows what each application reports, per row; the attention card counts errors and expiries', async () => {
+  const fetched = new Date(Date.now() - 4 * 60_000).toISOString().slice(0, 19) + 'Z';
+  const { load, release, definition } = await reportingSetup(
+    (org) => ({ kind: 'json', body: summary('di-release', org, [
+      { tool: 'github', state: 'connected', scope: { count: 12, unit: 'repositories' }, connected_by: 'Marek', last_fetch_at: fetched, places: 2 },
+      { tool: 'jira', state: 'error', scope: { count: 1, unit: 'boards' }, connected_by: 'Anna', error: 'Atlassian answered 401' },
+    ]) }),
+    (org) => ({ kind: 'json', body: summary('di-definition', org, [{ tool: 'jira', state: 'expired' }, { tool: 'figma', state: 'not_connected' }]) }),
+  );
+  const body = await load();
+  assert.match(rowOf(body, 'di-release:github'), /<span class="state state-ok" data-state="connected">✓ Connected<\/span><br><span class="muted">12 repositories · connected by Marek · last fetch <time datetime="[^"]+">4 min ago<\/time> · set up in 2 places<\/span>/);
+  assert.match(rowOf(body, 'di-release:jira'), /<span class="state state-warn" data-state="error">⚠ Error: Atlassian answered 401<\/span><br><span class="muted">1 board · connected by Anna<\/span>/);
+  assert.match(rowOf(body, 'di-definition:jira'), /data-state="expired">⚠ Expired: the consent expired or was revoked<\/span>/);
+  assert.match(rowOf(body, 'di-definition:figma'), /<span class="state state-off" data-state="not_connected">Not connected<\/span>/);
+  assert.match(rowOf(body, 'di-definition:confluence'), /Not reported by the application/);
+  for (const key of ['di-decision:github', 'di-agent-factory:github', 'di-channels:slack']) assert.match(rowOf(body, key), /State not reported yet/, key);
+  assert.match(body, /<section class="card" data-summary="attention"><h2>2 connections need attention<\/h2><ul><li>DI Release on Jira: error\.<\/li><li>DI Definition on Jira: expired\.<\/li><\/ul><\/section>/);
+  // The secrets never reach the page; the request went only to the configured addresses.
+  assert.doesNotMatch(body, new RegExp(`${RELEASE_SECRET}|${DEFINITION_SECRET}|v1=`));
+  assert.equal(release.requests[0]?.url, '/api/suite/connections?organization=acme');
+  assert.equal(definition.requests.length, 1);
+  // A reload within 60 s asks nobody again.
+  await load();
+  assert.equal(release.requests.length, 1);
+  assert.equal(definition.requests.length, 1);
+});
+
+test('AC-41: names and errors reported by an application are escaped', async () => {
+  const hostile = '<img src=x onerror=alert(1)>"\'&';
+  const { load } = await reportingSetup(
+    (org) => ({ kind: 'json', body: summary('di-release', org, [{ tool: 'github', state: 'error', connected_by: hostile, error: hostile }, { tool: 'jira', state: 'expired', error: hostile }]) }),
+    (org) => ({ kind: 'json', body: summary('di-definition', org, []) }),
+  );
+  const body = await load();
+  assert.doesNotMatch(body, /<img/);
+  assert.match(rowOf(body, 'di-release:github'), /⚠ Error: &lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span><br><span class="muted">connected by &lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span>/);
+  assert.match(rowOf(body, 'di-release:jira'), /revoked \(&lt;img src=x/);
+});
+
+test('AC-42: when every application fails the page still renders, each row with a short reason and never the answer', async () => {
+  const { load, logs } = await reportingSetup(
+    () => ({ kind: 'json', status: 500, body: { detail: '<b>INTERNAL-DETAIL</b>' } }),
+    () => ({ kind: 'slow', ms: 1000 }),
+  );
+  const body = await load();
+  assert.match(body, /<h1>Connections<\/h1>/);
+  assert.match(rowOf(body, 'di-release:github'), /<span class="state state-off">State unknown: HTTP 500<\/span>/);
+  for (const tool of ['jira', 'confluence', 'figma', 'openapi']) assert.match(rowOf(body, `di-definition:${tool}`), /State unknown: no answer in time/, tool);
+  assert.doesNotMatch(body, /INTERNAL-DETAIL|data-summary="attention"/);
+  assert.doesNotMatch(logs.join(''), new RegExp(`${RELEASE_SECRET}|${DEFINITION_SECRET}|v1=|INTERNAL-DETAIL`));
+  // An application that does not have the route (no secret on its side) and one refusing the signature.
+  const other = await reportingSetup(
+    () => ({ kind: 'json', status: 404, body: {} }),
+    () => ({ kind: 'json', body: {} }),
+    { CONNECTIONS_SECRET_DI_DEFINITION: 'another-secret-than-the-application-has-0123' },
+  );
+  const page2 = await other.load();
+  assert.match(rowOf(page2, 'di-release:github'), /State unknown: the application does not report it/);
+  assert.match(rowOf(page2, 'di-definition:figma'), /State unknown: signature refused/);
+});
+
+test('AC-43: applications without an address or a secret are not asked; the page says the state is not reported', async () => {
+  const r = await fakeApp(RELEASE_SECRET, () => ({ kind: 'json', body: {} }));
+  fakeApps.push(r);
+  const env = { APP_URL_DI_RELEASE: r.base, APP_URL_DI_DEFINITION: 'https://definition.example.com', CONNECTIONS_SECRET_DI_CHANNELS: DEFINITION_SECRET };
+  const connections = suiteConnections(env);
+  const ctx = setup({ connections, connectionStates: applicationConnectionStates({ tools: connections, apps: reportingApps(connections, env).apps }) });
+  const { session } = await signIn(ctx.app, ctx.issuer);
+  const body = (await ctx.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session! } })).body;
+  assert.equal(r.requests.length, 0);
+  assert.equal([...body.matchAll(/State not reported yet/g)].length, TOOLS.reduce((n, t) => n + t.uses.length, 0));
+  // A source that throws still leaves a page.
+  const broken = setup({ connectionStates: async () => { throw new Error('boom'); } });
+  const s2 = (await signIn(broken.app, broken.issuer)).session!;
+  const res = await broken.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: s2 } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /State not reported yet/);
 });

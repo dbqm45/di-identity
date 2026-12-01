@@ -116,7 +116,7 @@ działa tylko lokalnie (DA4). DI Channels też nie, bo ustawia się go w Slacku.
 połączeń innych aplikacji: sekrety podpisu, tokeny i stan połączeń zostają w każdej aplikacji, a strona do nich
 odsyła. Nic z tej strony nie trafia do dziennika zmian.
 
-### Połączone narzędzia (Connections, krok 1)
+### Połączone narzędzia (Connections, krok 1 i 1b)
 
 Strona **Connections** (`/admin/o/<organizacja>/connections`, [plan](docs/plan-admin-console-connections.md)), w menu
 zaraz po Applications, z tym samym dostępem i tylko do odczytu. Pokazuje narzędzia zewnętrzne, z których czytają
@@ -129,8 +129,22 @@ konsola nic za nią nie przechowuje. Katalog jest stały, w kodzie (`TOOLS` w `s
   DI Decision, DI Channels i DI Agent Factory (bez aplikacji webowej) dostają tekst, gdzie to zmienić.
 - Karty podsumowania liczone z katalogu: narzędzie połączone przez kilka aplikacji osobno (Jira dwa razy, GitHub trzy),
   „Access: read-only, N exceptions” i narzędzia niedostępne.
-- Stan („kto połączył, ostatnie pobranie, zakres”) to na razie „State not reported yet”: konsola nie wysyła żadnych
-  żądań. Krok 1b wypełni go z podpisanych podsumowań aplikacji przez `ConnectionStateSource`.
+- Stan (krok 1b, `src/admin/connection-states.ts`): konsola pyta aplikację tylko wtedy, gdy ma jej adres
+  `APP_URL_<CLIENT_ID>` (https, http tylko na localhost) i wspólny sekret `CONNECTIONS_SECRET_<CLIENT_ID>` (co najmniej
+  32 znaki; dziś `CONNECTIONS_SECRET_DI_RELEASE` i `CONNECTIONS_SECRET_DI_DEFINITION`). Żądanie
+  `GET <adres>/api/suite/connections?organization=<alias>` z `X-DI-Timestamp` i
+  `X-DI-Signature: v1=HMAC-SHA256(sekret, "<timestamp>.<ścieżka z zapytaniem>")` (kontrakt 0.29.0,
+  `contract/connections-summary.schema.json`); równolegle do wszystkich, 3 s, bez przekierowań, odpowiedź do 256 KB.
+  Ta sama wartość sekretu trafia do aplikacji: ShipScope `SUITE_CONNECTIONS_SECRET`, DI Definition
+  `CI_SUITE_CONNECTIONS_SECRET`.
+- Odpowiedź jest sprawdzana ze schematem i musi nazywać pytaną aplikację i organizację. Kolumna State pokazuje stan
+  (Connected z zielonym znakiem, Error i Expired z tekstem błędu, Not connected na szaro), zakres („12 repositories”),
+  kto połączył i ostatnie pobranie. Narzędzie, którego aplikacja nie zgłasza: „Not reported by the application”.
+  Nieudane żądanie: „State unknown: <powód>” (brak odpowiedzi w czasie, 404 = aplikacja tego nie zgłasza, 401 = podpis
+  odrzucony, odpowiedź niezgodna), nigdy treść odpowiedzi. Aplikacje bez adresu albo sekretu nie są pytane („State not
+  reported yet”). Karta „N connections need attention” liczy błędy i wygasłe zgody.
+- Odpowiedzi są trzymane w pamięci 60 s na organizację (także nieudane), więc odświeżanie strony nie obciąża aplikacji.
+  W logu tylko aplikacja, organizacja i powód; nigdy sekret ani podpis.
 
 Nic z tej strony nie trafia do dziennika zmian.
 

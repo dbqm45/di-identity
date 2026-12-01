@@ -12,7 +12,7 @@ import type { AdminSession, AdminStore, Invitation } from './store.ts';
  * The admin console, stage AC1 (docs/plan-admin-console.md): people of the admin's organizations, their product
  * roles, the organizations' agents and the change log; AC1b.1 (docs/plan-admin-console-ac1b.md): invitations by link; AC2 step 1
  * (docs/plan-admin-console-ac2.md): the suite's applications, read only; Connections step 1 (docs/plan-admin-console-connections.md):
- * the external tools each application connects to, read only. Sign-in through the suite (client `di-admin`, code flow with
+ * the external tools each application connects to, read only, with the state each application reports (step 1b). Sign-in through the suite (client `di-admin`, code flow with
  * PKCE); the access token is checked by the template's verifier; only a person with `di-admin:admin` gets in, and
  * only to the organizations in their token. Sessions live in the store (only a SHA-256 of the cookie value); every
  * change needs the form token of the session and this origin, and goes to the log.
@@ -47,7 +47,7 @@ export interface AdminInput {
   applications: Application[];
   /** The tools the applications connect to, for the Connections page (step 1), built at start from the catalogue and APP_URL_…. */
   connections: ToolView[];
-  /** The live state of each application's connections; step 1 has none (`statesNotReported`), step 1b asks the applications. */
+  /** The live state of each application's connections (step 1b, `applicationConnectionStates`); without it every state is not reported. */
   connectionStates?: ConnectionStateSource;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -230,7 +230,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), found.session.csrf)));
     if (section === 'apps') return html(reply, 200, page(ctx, appsBody(org, input.applications, await input.directory.roleHolders(org))));
     if (section === 'connections') {
-      return html(reply, 200, page(ctx, connectionsBody(org, input.connections, await (input.connectionStates ?? statesNotReported)(org))));
+      // The page renders whatever the applications answer; a failing source only leaves every state unknown.
+      const states = await (input.connectionStates ?? statesNotReported)(org).catch(() => ({}));
+      return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states, now())));
     }
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };

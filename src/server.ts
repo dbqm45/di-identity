@@ -12,6 +12,7 @@ import { peopleRoutes } from './people-api.ts';
 import { adminRoutes } from './admin/routes.ts';
 import { suiteApplications } from './admin/apps.ts';
 import { suiteConnections } from './admin/connections.ts';
+import { applicationConnectionStates, reportingApps } from './admin/connection-states.ts';
 import { keycloakDirectory } from './admin/directory.ts';
 import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
@@ -71,6 +72,11 @@ if (keycloakUrl && clientSecret && adminSecret) {
   const publicUrl = process.env.ADMIN_PUBLIC_URL?.trim() || `http://127.0.0.1:${config.port}`;
   // A console on localhost is local mode: an organization's own provider may be a local Keycloak realm over http.
   const allowLocalProviders = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(publicUrl).hostname);
+  // Connections step 1b: the state each application reports, asked only of the applications with APP_URL_<CLIENT_ID>
+  // and CONNECTIONS_SECRET_<CLIENT_ID> (the same value as the application's own secret for the console).
+  const connections = suiteConnections(process.env);
+  const reporting = reportingApps(connections, process.env);
+  for (const problem of reporting.skipped) app.log.warn(`connections state: ${problem}; that application is not asked`);
   adminRoutes(app, {
     issuer: config.oidcIssuer,
     clientId: 'di-admin',
@@ -89,7 +95,8 @@ if (keycloakUrl && clientSecret && adminSecret) {
     // The Applications page (AC2 step 1): links to each application's settings only from APP_URL_<CLIENT_ID>.
     applications: suiteApplications(suite, process.env, config.oidcAudience),
     // The Connections page (step 1): a static catalogue; "Manage in …" links also only from APP_URL_<CLIENT_ID>.
-    connections: suiteConnections(process.env),
+    connections,
+    connectionStates: applicationConnectionStates({ tools: connections, apps: reporting.apps, log: (msg, fields) => app.log.warn(fields, msg) }),
     allowLocalProviders,
   });
   app.log.info(`admin console: ${publicUrl}/admin`);
