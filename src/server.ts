@@ -11,6 +11,7 @@ import { lookupByEmail, lookupBySub } from './keycloak/people.ts';
 import { peopleRoutes } from './people-api.ts';
 import { adminRoutes } from './admin/routes.ts';
 import { suiteApplications } from './admin/apps.ts';
+import { suiteConnections } from './admin/connections.ts';
 import { keycloakDirectory } from './admin/directory.ts';
 import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
@@ -87,6 +88,8 @@ if (keycloakUrl && clientSecret && adminSecret) {
     products,
     // The Applications page (AC2 step 1): links to each application's settings only from APP_URL_<CLIENT_ID>.
     applications: suiteApplications(suite, process.env, config.oidcAudience),
+    // The Connections page (step 1): a static catalogue; "Manage in …" links also only from APP_URL_<CLIENT_ID>.
+    connections: suiteConnections(process.env),
     allowLocalProviders,
   });
   app.log.info(`admin console: ${publicUrl}/admin`);
