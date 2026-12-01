@@ -131,7 +131,12 @@ Odrzucone:
    grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
    ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
    (`npm run identity -- grant …`, agenci) przechodzą na to samo.
-5. **Przeniesienie ról** (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
+5. **Przeniesienie ról** — **zrobione**: `npm run identity -- roles migrate` (na sucho) i `roles migrate apply`
+   (`src/keycloak/migrate-roles.ts`). Bierze tylko role nadane wprost w realmie (posiadaczy przez grupy pomija), daje je
+   w grupach każdej organizacji posiadacza, agentowi dopisuje mapper `aud`, potem zdejmuje rolę z realmu. Osoba bez
+   organizacji zostaje bez zmian („kept realm-wide”), osoby w kilku organizacjach są wypisane do przeglądu; drugie
+   uruchomienie nie ma nic do zrobienia (test na prawdziwym Keycloak 26.7.5).
+   Pierwotny opis — przeniesienie ról (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
    organizacji, do której należy (nikt nie traci dostępu), potem usunięcie przypisania w realmie. Idempotentne; wypisuje
    osoby z więcej niż jedną organizacją do przejrzenia przez admina.
 6. **Wyłączenie starego**: aplikacje przestają czytać zwykły `resource_access`; test na prawdziwym Keycloak, że rola z

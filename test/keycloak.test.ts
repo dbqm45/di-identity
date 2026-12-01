@@ -13,6 +13,7 @@ import { getOrgProvider, removeOrgProvider, SAML_PROFILE, setOrgProvider, setOrg
 import { addMember, grantRole, lookupByEmail, lookupBySub, revokeRole } from '../src/keycloak/people.ts';
 import { clientSecrets, secretVariable } from '../src/keycloak/secrets.ts';
 import { keycloakDirectory } from '../src/admin/directory.ts';
+import { migrateRoles } from '../src/keycloak/migrate-roles.ts';
 
 // Against a real Keycloak 26 when KEYCLOAK_URL is set (CI starts one; locally: docker run, see README.md).
 const url = process.env.KEYCLOAK_URL;
@@ -489,5 +490,31 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual(listed.map((a) => [a.clientId, a.owner, a.enabled]), [[agent.clientId, person, true]]);
     assert.deepEqual(await disableOrganizationAgents(admin, suite.realm, run), [agent.clientId]);
     assert.notEqual((await agentToken(agent.clientId, privateKey, kid)).status, 200);
+  });
+
+  // Step 5 (docs/plan-role-per-organizacja.md): realm-wide roles move into every organization of their holder.
+  await t.test('roles migrate moves realm-wide roles into the role groups of each organization, once', async () => {
+    const second = `${run}-m`;
+    await createOrganization(admin, { realm: suite.realm, alias: second, name: `Test ${second}`, domain: `${second}.test` });
+    const two = await admin.create(`${R}/users`, { username: `two-${run}`, email: `two@${run}.test`, firstName: 'Two', lastName: 'Orgs', enabled: true, emailVerified: true });
+    const lone = await admin.create(`${R}/users`, { username: `lone-${run}`, enabled: true });
+    assert.equal(await addMember(admin, { realm: suite.realm, organization: run, who: two }), true);
+    assert.equal(await addMember(admin, { realm: suite.realm, organization: second, who: two }), true);
+    await grantRole(admin, { realm: suite.realm, who: two, role: 'di-definition:editor' });
+    await grantRole(admin, { realm: suite.realm, who: lone, role: 'di-definition:viewer' });
+    const products = { 'di-definition': ['viewer', 'editor', 'admin'] };
+    const dry = await migrateRoles(admin, { realm: suite.realm, products, apply: false });
+    const mine = dry.moves.find((m) => m.userId === two);
+    assert.deepEqual(mine?.organizations, [run, second].sort());
+    assert.ok(dry.review.includes(`two-${run}`));
+    assert.ok(dry.orphans.some((m) => m.userId === lone), 'a holder in no organization is left as is');
+    const directOf = async (who: string) => (await admin.call<{ clientMappings?: Record<string, { mappings?: { name: string }[] }> }>('GET', `${R}/users/${who}/role-mappings`)).clientMappings?.['di-definition']?.mappings?.map((r) => r.name) ?? [];
+    assert.deepEqual(await directOf(two), ['editor'], 'a dry run changes nothing');
+    await migrateRoles(admin, { realm: suite.realm, products, apply: true });
+    assert.deepEqual(await directOf(two), []);
+    assert.deepEqual(await directOf(lone), ['viewer']);
+    const directory = keycloakDirectory(admin, suite.realm, products);
+    for (const alias of [run, second]) assert.ok((await directory.people(alias)).find((p) => p.id === two)!.roles.includes('di-definition:editor'), alias);
+    assert.equal((await migrateRoles(admin, { realm: suite.realm, products, apply: false })).moves.filter((m) => m.userId === two).length, 0, 'nothing left to move');
   });
 });
