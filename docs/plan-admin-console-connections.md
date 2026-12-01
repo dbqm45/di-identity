@@ -5,6 +5,11 @@ Stan: 2026-12-01, projekt ekranu bez kodu. Źródło: AC2 w `dbqm45/pdi` `docs/p
 Strona Applications (krok 1 AC2, [plan](plan-admin-console-ac2.md)) pokazuje aplikacje suity; Connections pokazuje
 **narzędzia zewnętrzne**, z których te aplikacje czytają.
 
+**Zasada (właściciel, 2026-12-01): każda aplikacja działa sama**, jak Photoshop poza Adobe Creative Cloud. Połączenie
+z narzędziem należy więc do aplikacji: ma je, odnawia i odwołuje sama, także bez di-identity i bez konsoli. Konsola
+niczego nie przechowuje za aplikację; gdy aplikacja jest w suicie, konsola pokazuje jej połączenia i prowadzi do nich,
+a gdy jej w suicie nie ma, aplikacja nic nie traci.
+
 ## Jak jest dziś
 
 Każda aplikacja łączy się z narzędziem sama, swoim kontem i swoim tokenem:
@@ -33,27 +38,30 @@ Jak Applications: strona tylko do odczytu, `GET /admin/o/:org/connections`, pozy
 - Skąd dane: każda aplikacja odpowiada na podpisane żądanie konsoli (`GET /api/connections/summary`, podpis
   `X-DI-Signature` jak zdarzenia suity, adres aplikacji z `APP_URL_*`), zwracając tylko: narzędzie, stan, zakres
   jako liczby, kto połączył (nazwa), czas ostatniego pobrania. Nigdy tokenu ani adresu z tokenem.
-- Bez odpowiedzi aplikacji wiersz mówi „stan nieznany” i dalej prowadzi do aplikacji.
+- Bez odpowiedzi aplikacji wiersz mówi „stan nieznany” i dalej prowadzi do aplikacji. Odpowiedź jest dodatkiem w
+  aplikacji: działa tylko z sekretem suity, a bez niego aplikacja nie ma tej trasy i niczego nie traci.
 - Kolejność wdrożenia: konsola (z danymi statycznymi z konfiguracji: które aplikacje czego używają), potem
   odpowiedź DI Release i DI Definition, potem reszta.
 
-## Krok 2 (do decyzji): jedno połączenie na organizację
+## Krok 2: „połącz raz” bez odbierania aplikacjom połączeń
 
-Admin łączy Atlassian albo GitHub raz w konsoli, a aplikacje dostają z niego dostęp. Dwie drogi:
+Admin klika w konsoli „Połącz Atlassian”, a konsola uruchamia po kolei zgodę w każdej aplikacji, która go potrzebuje
+(przekierowanie do jej własnego przycisku „Connect”, powrót do konsoli). Każda aplikacja dostaje i trzyma swoją zgodę,
+więc dalej działa sama; konsola tylko oszczędza adminowi szukania tych przycisków po aplikacjach. Odwołanie działa tak
+samo: z konsoli po kolei, albo w każdej aplikacji osobno.
 
-- **A. di-identity przechowuje zgody i wydaje aplikacjom krótkie tokeny dostępu** (jak dziś worker ShipScope
-  wydaje tokeny Jiry). Jedno miejsce odnowienia i odwołania; di-identity staje się celem o wysokiej wartości
-  (wszystkie tokeny organizacji), więc potrzebuje pieczętowania jak ShipScope (`SECRETS_*`), rotacji i audytu.
-- **B. Aplikacje dalej łączą się same, konsola tylko je koordynuje** (jeden przycisk „Połącz Atlassian” uruchamia
-  zgodę po kolei w aplikacjach, które go potrzebują). Mniej zmian i bez nowego skarbca, ale dalej dwie zgody.
+Odrzucone: di-identity jako skarbiec zgód, który wydaje aplikacjom tokeny dostępu. Jedno miejsce odnowienia, ale
+aplikacja bez di-identity traciłaby dostęp do Jiry czy GitHuba — sprzeczne z zasadą wyżej (i di-identity stałoby się
+celem z tokenami całej organizacji).
 
-Rekomendacja: najpierw krok 1; o kroku 2 zdecydować po pierwszych miesiącach na serwerze (ile organizacji, ile
-narzędzi, jak często zgody wygasają). Jeśli krok 2 — droga A tylko dla Atlassian (dwie aplikacje go dzielą),
-GitHub zostaje przy GitHub App w DI Release.
+Cena zasady: Atlassian zostaje połączony dwa razy (DI Release i DI Definition), dwie zgody. Krok 1 pokazuje to
+wprost, krok 2 sprowadza to do jednego kliknięcia admina.
 
 ## Pytania do właściciela
 
-1. Krok 1 w tej postaci (przegląd z linkami, stan od aplikacji)? Rekomendacja: tak.
-2. Krok 2: A, B czy odłożyć? Rekomendacja: odłożyć, potem A tylko dla Atlassian.
+1. Krok 1 w tej postaci (przegląd z linkami, stan od aplikacji tylko wtedy, gdy aplikacja jest w suicie)?
+   Rekomendacja: tak.
+2. Krok 2 („połącz raz”, który uruchamia zgody w aplikacjach) teraz czy po pierwszych miesiącach na serwerze?
+   Rekomendacja: później, gdy będzie wiadomo, ile organizacji i jak często zgody wygasają.
 3. Miro: pokazywać jako „niedostępne” czy ukryć, dopóki żadna aplikacja go nie czyta? Rekomendacja: pokazywać —
    menu boczne aplikacji już je pokazuje.
