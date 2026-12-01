@@ -139,7 +139,8 @@ konsola nic za nią nie przechowuje. Katalog jest stały, w kodzie (`TOOLS` w `s
   „Access: read-only, N exceptions” i narzędzia niedostępne.
 - Stan (krok 1b, `src/admin/connection-states.ts`): konsola pyta aplikację tylko wtedy, gdy ma jej adres
   `APP_URL_<CLIENT_ID>` (https, http tylko na localhost) i wspólny sekret `CONNECTIONS_SECRET_<CLIENT_ID>` (co najmniej
-  32 znaki; dziś `CONNECTIONS_SECRET_DI_RELEASE` i `CONNECTIONS_SECRET_DI_DEFINITION`). Żądanie
+  32 znaki; dziś `CONNECTIONS_SECRET_DI_RELEASE`, `CONNECTIONS_SECRET_DI_DEFINITION`, `CONNECTIONS_SECRET_DI_DECISION` i
+  `CONNECTIONS_SECRET_DI_CHANNELS`; DI Decision i DI Channels mają adres `APP_URL_…` tylko do tego pytania, bez linku do ustawień). Żądanie
   `GET <adres>/api/suite/connections?organization=<alias>` z `X-DI-Timestamp` i
   `X-DI-Signature: v1=HMAC-SHA256(sekret, "<timestamp>.<ścieżka z zapytaniem>")` (kontrakt 0.29.0,
   `contract/connections-summary.schema.json`); równolegle do wszystkich, 3 s, bez przekierowań, odpowiedź do 256 KB.

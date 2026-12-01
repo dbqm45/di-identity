@@ -1,7 +1,7 @@
 # Admin Console: Connections — plan
 
 Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); krok 1 (strona po stronie konsoli) zrobiony, krok 1b po stronie
-konsoli zrobiony (odpowiedzi DI Release i DI Definition w ich repozytoriach). Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
+konsoli zrobiony (odpowiedzi DI Release, DI Definition, DI Decision i DI Channels w ich repozytoriach). Źródło: AC2 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b i pozycja
 „Connections” w menu konsoli (projekt „DI Suite — wspólny design v3”, plansza „DI Admin Console: połączone narzędzia”).
 Strona Applications (krok 1 AC2, [plan](plan-admin-console-ac2.md)) pokazuje aplikacje suity; Connections pokazuje
 **narzędzia zewnętrzne**, z których te aplikacje czytają.
@@ -76,8 +76,8 @@ każdej pary aplikacja–konsola. Bez sekretu aplikacja tej trasy nie ma (404) i
 
 - Pytana jest tylko aplikacja z adresem `APP_URL_<CLIENT_ID>` (`safeBaseUrl`) i sekretem
   `CONNECTIONS_SECRET_<CLIENT_ID>` (co najmniej 32 znaki); za krótki sekret albo sekret bez adresu: ostrzeżenie przy
-  starcie (nazwa zmiennej, nie wartość). Adres nigdy z żądania. Dziś `CONNECTIONS_SECRET_DI_RELEASE` i
-  `CONNECTIONS_SECRET_DI_DEFINITION`.
+  starcie (nazwa zmiennej, nie wartość). Adres nigdy z żądania. Dziś `CONNECTIONS_SECRET_DI_RELEASE`,
+  `CONNECTIONS_SECRET_DI_DEFINITION`, `CONNECTIONS_SECRET_DI_DECISION` i `CONNECTIONS_SECRET_DI_CHANNELS`.
 - Równolegle do wszystkich aplikacji, 3 s, bez przekierowań, odpowiedź do 256 KB. Odpowiedź sprawdzana strukturalnie
   ze schematem (test trzyma wyliczenia w kodzie równe przypiętej kopii); `app` musi być pytaną aplikacją,
   `organization` pytanym aliasem.
@@ -87,9 +87,18 @@ każdej pary aplikacja–konsola. Bez sekretu aplikacja tej trasy nie ma (404) i
   treść odpowiedzi; aplikacja niepytana: „State not reported yet”. Karta „N connections need attention” (error, expired).
 - Pamięć podręczna 60 s na organizację, także dla porażek; strona renderuje się, gdy wszystkie aplikacje zawiodą.
 
-**Po stronie aplikacji** (ich repozytoria): ShipScope (DI Release) z `SUITE_CONNECTIONS_SECRET`, DI Definition z
-`CI_SUITE_CONNECTIONS_SECRET`; ta sama wartość co `CONNECTIONS_SECRET_DI_RELEASE` / `CONNECTIONS_SECRET_DI_DEFINITION`
-w konsoli. Pozostałe aplikacje później; do tego czasu konsola ich nie pyta.
+**Po stronie aplikacji** (ich repozytoria), ta sama wartość co `CONNECTIONS_SECRET_<CLIENT_ID>` w konsoli:
+
+- ShipScope (DI Release): `SUITE_CONNECTIONS_SECRET`; GitHub i Jira per przestrzeń.
+- DI Definition: `CI_SUITE_CONNECTIONS_SECRET`; Jira, Confluence, Figma, OpenAPI.
+- DI Decision: odbiornik pdi (`APP_URL_DI_DECISION` = jego adres), `PDI_SUITE_CONNECTIONS_SECRET` z
+  `PDI_SUITE_ORGANIZATION`; GitHub z konfiguracji uruchamiania faz i ostatnich uruchomień (401/403 = expired).
+- DI Channels: `SUITE_CONNECTIONS_SECRET` z `SUITE_ORGANIZATION`; Slack z wyników ostatnich wywołań API Slacka
+  (odrzucony token = expired), liczba kanałów z `DI_CHANNELS_WORKSPACES`.
+
+DI Decision i DI Channels obsługują jedną organizację suity na instalację: inna dostaje pustą listę. DI Agent Factory
+nie ma usługi, którą konsola mogłaby zapytać (działa w CI repozytoriów), więc jego wiersz zostaje „State not reported
+yet”.
 
 ## Krok 2: „połącz raz” bez odbierania aplikacjom połączeń
 

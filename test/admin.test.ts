@@ -806,6 +806,28 @@ test('AC-43: applications without an address or a secret are not asked; the page
   assert.match(res.body, /State not reported yet/);
 });
 
+test('AC-44: DI Decision and DI Channels report like the others once they have an address and a secret', async () => {
+  const decisionSecret = 'decision-connections-secret-0123456789abcdef';
+  const channelsSecret = 'channels-connections-secret-0123456789abcdef';
+  const p = await fakeApp(decisionSecret, (org) => ({ kind: 'json', body: summary('di-decision', org, [
+    { tool: 'github', state: 'expired', scope: { count: 1, unit: 'repositories' }, error: 'GitHub no longer accepts PDI_GITHUB_TOKEN: set a new token.' },
+  ]) }));
+  const c = await fakeApp(channelsSecret, (org) => ({ kind: 'json', body: summary('di-channels', org, [{ tool: 'slack', state: 'connected', scope: { count: 3, unit: 'channels' } }]) }));
+  fakeApps.push(p, c);
+  const env = { APP_URL_DI_DECISION: p.base, CONNECTIONS_SECRET_DI_DECISION: decisionSecret, APP_URL_DI_CHANNELS: c.base, CONNECTIONS_SECRET_DI_CHANNELS: channelsSecret };
+  const connections = suiteConnections(env);
+  assert.deepEqual(reportingApps(connections, env).apps.map((a) => a.app).sort(), ['di-channels', 'di-decision']);
+  const ctx = setup({ connections, connectionStates: applicationConnectionStates({ tools: connections, apps: reportingApps(connections, env).apps, timeoutMs: 500 }) });
+  const { session } = await signIn(ctx.app, ctx.issuer);
+  const body = (await ctx.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session! } })).body;
+  assert.match(rowOf(body, 'di-decision:github'), /data-state="expired">⚠ Expired: the consent expired or was revoked \(GitHub no longer accepts PDI_GITHUB_TOKEN: set a new token\.\)<\/span><br><span class="muted">1 repository<\/span>/);
+  assert.match(rowOf(body, 'di-channels:slack'), /data-state="connected">✓ Connected<\/span><br><span class="muted">3 channels<\/span>/);
+  // Their places to change it stay text: neither has a settings page to link to.
+  assert.doesNotMatch(rowOf(body, 'di-decision:github'), /Manage in DI Decision/);
+  assert.equal(p.requests[0]?.url, '/api/suite/connections?organization=acme');
+  assert.equal(c.requests.length, 1);
+});
+
 // --- Packages (docs/plan-admin-console-packages.md): applications on or off per organization ---
 
 const appsCsrf = async (app: App, session: string) => csrfOf((await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body);
