@@ -121,7 +121,13 @@ Odrzucone:
    `client_credentials`. Test na prawdziwym Keycloak: osoba w dwóch organizacjach (role każdej tylko w jej wpisie, nie w
    zwykłym `resource_access`, także w tokenie ID), opuszczenie organizacji, agent, brak claimu bez zakresu; trzy
    przebiegi z rzędu bez błędu.
-4. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
+4. **Konsola** — **zrobione** (`src/keycloak/org-roles.ts`): rola to grupa organizacji o nazwie roli
+   (`di-release:editor`) z tą rolą klienta, robiona przy pierwszym użyciu; konsola, `role grant/revoke … --org` i
+   `agent create` nadają przez nią; strona People pokazuje role tej organizacji i osobno dawne role z całego realmu
+   („suite-wide”, bez przycisku odebrania); posiadacze ról i ostatni admin liczą oba źródła do kroku 6. Znalezione na
+   26.7.5: rola z grupy organizacji nie dopisuje aplikacji do `aud`, więc klient agenta dostaje mapper `aud` każdej
+   aplikacji, w której agent ma rolę (tokeny osób mają `aud` z mappera klienta aplikacji).
+   Pierwotny opis: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
    grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
    ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
    (`npm run identity -- grant …`, agenci) przechodzą na to samo.
