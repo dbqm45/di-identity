@@ -1,6 +1,6 @@
 # Role per organizacja — plan
 
-Stan: 2026-12-01, propozycja do decyzji właściciela (niżej). Źródło: ryzyko z AC1 ([plan](plan-admin-console.md),
+Stan: 2026-12-01, decyzje właściciela przyjęte (niżej); kroki do zrobienia. Źródło: ryzyko z AC1 ([plan](plan-admin-console.md),
 „Ryzyka”) i ograniczenie z pakietów ([plan](plan-admin-console-packages.md)).
 
 ## Problem
@@ -83,10 +83,8 @@ Odrzucone:
 
 Kolejność wdrożenia: 1 → 2 → 3 i 4 razem → 5 (aplikacja po aplikacji, każda działa w okresie przejściowym) → 6.
 
-## Decyzje właściciela
+## Decyzje właściciela (2026-12-01)
 
-1. **Kierunek**: grupy organizacji z rolami na Keycloak 26.7 (rekomendacja) czy zostać przy jednej organizacji na osobę.
-2. **Przeniesienie osób z kilkoma organizacjami**: role do każdej ich organizacji, a admin przegląda listę (rekomendacja,
-   nikt nie traci dostępu), czy role tylko w pierwszej organizacji.
-3. **Kiedy**: przed uruchomieniem na serwerze (rekomendacja: nie ma jeszcze danych produkcyjnych, przeniesienie jest
-   puste), czy po, gdy pojawi się druga organizacja.
+1. **Kierunek**: grupy organizacji z rolami na Keycloak 26.7 — **tak**.
+2. **Osoby z kilkoma organizacjami**: role do każdej ich organizacji, admin przegląda listę — **tak**.
+3. **Kiedy**: przed uruchomieniem na serwerze — **tak**.
