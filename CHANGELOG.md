@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.21] - 2026-12-01
+
+### Added
+
+- **keycloak:** give each organization's roles in the organization claim (#28)
+
 ## [0.1.20] - 2026-12-01
 
 ### Added
