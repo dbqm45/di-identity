@@ -2,6 +2,7 @@ import type { Application } from './apps.ts';
 import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
+import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
 
 /**
  * Pages of the admin console: plain HTML from the server, no script (the CSP allows none), forms posting back with the
@@ -21,7 +22,7 @@ section.app{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4
 section.app h2{margin:12px 0 4px}section.app h3{margin:12px 0 4px;font-size:15px}section.app table{width:auto;min-width:320px}
 section.tool table{width:100%}.cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
 .card{flex:1 1 280px;background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 8px}.card h2{margin:10px 0 4px;font-size:16px}
-.state{font-weight:600}.state-ok{color:#1d7a3a}.state-warn{color:#9a5b00}.state-bad{color:#a3261b}.state-off{color:#5b6573}`;
+.state{font-weight:600}.toggle{margin:8px 0}.state-ok{color:#1d7a3a}.state-warn{color:#9a5b00}.state-bad{color:#a3261b}.state-off{color:#5b6573}`;
 
 interface PageContext {
   session: AdminSession;
@@ -141,11 +142,22 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 /**
  * The suite's applications (AC2 step 1, docs/plan-admin-console-ac2.md): one card per product client with its roles,
  * how many people and agents of the organization hold each, the service connections through DI Identity and a link to
- * the application's own settings (only an address from configuration). Read only.
+ * the application's own settings (only an address from configuration). Packages (docs/plan-admin-console-packages.md):
+ * whether each application is on in the organization, a button to turn it on or off, and the suite's packages.
  */
-export function appsBody(org: string, apps: Application[], holders: { roles: Record<string, RoleHolders>; complete: boolean }): string {
+export function appsBody(
+  org: string, apps: Application[], holders: { roles: Record<string, RoleHolders>; complete: boolean }, use: { on: Set<string>; csrf: string },
+): string {
   const none: RoleHolders = { people: [], agents: [] };
+  const base = `/admin/o/${escape(org)}/apps`;
+  const nameOf = (id: string) => apps.find((a) => a.clientId === id)?.name ?? OUTSIDE[id]?.name ?? id;
   const cards = apps.map((a) => {
+    const isOn = use.on.has(a.clientId);
+    const req = REQUIREMENTS.find((r) => r.app === a.clientId);
+    const needs = req ? `<p class="muted">Needs ${escape(req.anyOf.map(nameOf).join(' or '))} on. ${escape(req.why)}</p>` : '';
+    const toggle = ALWAYS_ON.has(a.clientId)
+      ? '<span class="state state-ok">On</span> <span class="muted">always</span>'
+      : `<span class="state ${isOn ? 'state-ok' : 'state-off'}">${isOn ? 'On' : 'Off'}</span> <form class="inline" method="post" action="${base}/${escape(a.clientId)}/${isOn ? 'turn-off' : 'turn-on'}">${csrfField(use.csrf)}<button type="submit">${isOn ? 'Turn off' : 'Turn on'}</button></form>`;
     const of = (role: string) => holders.roles[`${a.clientId}:${role}`] ?? none;
     const people = new Set(a.roles.flatMap((r) => of(r).people));
     const agents = new Set(a.roles.flatMap((r) => of(r).agents));
@@ -167,16 +179,28 @@ export function appsBody(org: string, apps: Application[], holders: { roles: Rec
       ...a.reads.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
       ...a.readBy.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
     ];
-    return `<section class="app" data-app="${escape(a.clientId)}"><h2>${escape(a.name)} <span class="muted">${escape(a.clientId)}</span></h2>
+    return `<section class="app" data-app="${escape(a.clientId)}" data-on="${isOn}"><h2>${escape(a.name)} <span class="muted">${escape(a.clientId)}</span></h2>
+<div class="toggle">${toggle}</div>${needs}
 ${a.description ? `<p>${escape(a.description)}</p>` : ''}<p>${settings}</p>
 <table><thead><tr><th>Role</th><th>People</th><th>Agents</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="muted">${count(people.size, 'person', 'people')} and ${count(agents.size, 'agent', 'agents')} of ${escape(org)} have a role here.</p>${via}
 <h3>Connections through DI Identity</h3>${connections.length ? `<ul>${connections.join('')}</ul>` : '<p class="muted">None.</p>'}</section>`;
   });
   const partial = holders.complete ? '' : '<p class="error">Some roles have more holders in the suite than the console reads; their counts may be too low.</p>';
+  const known = new Set(apps.map((a) => a.clientId));
+  const packages = packagesIn(use.on, known).map(({ pkg, on, off, outside }) => {
+    const members = [
+      ...on.map((id) => `${escape(nameOf(id))} <span class="state state-ok">on</span>`),
+      ...off.map((id) => `${escape(nameOf(id))} <span class="state state-off">off</span>`),
+      ...outside.map((id) => `${escape(nameOf(id))} <span class="muted">(${escape(OUTSIDE[id]?.note ?? 'outside this console')})</span>`),
+    ];
+    const state = off.length ? `<span class="state state-warn">${off.length} off</span>` : '<span class="state state-ok">complete</span>';
+    return `<section class="card" data-package="${escape(pkg.name)}"><h2>${escape(pkg.name)} ${state}</h2><p>${members.join(', ')}</p><p class="muted">${escape(pkg.why)}</p></section>`;
+  });
   return `<h1>Applications</h1>
-<p>The suite's applications that sign people in through DI Identity, the roles people and agents of ${escape(org)} hold in each, and the connections between applications that go through DI Identity. People get roles on the <a href="/admin/o/${escape(org)}/people">People</a> page.</p>
-<p class="muted">Signing secrets, tokens and the state of each application's connections (GitHub, Jira, Slack, pdi and others) are managed in the application itself: open its settings.</p>
+<p>The suite's applications that sign people in through DI Identity, whether each is on in ${escape(org)}, the roles people and agents of ${escape(org)} hold in each, and the connections between applications that go through DI Identity. People get roles on the <a href="/admin/o/${escape(org)}/people">People</a> page.</p>
+<p class="muted">Each application works on its own, like one application of a suite bought alone. Turning one off here only stops this console from offering its roles; it needs nobody of ${escape(org)} to hold a role in it, and an application another one needs cannot be turned off while that one is on. Signing secrets, tokens and the state of each application's connections (GitHub, Jira, Slack, pdi and others) are managed in the application itself: open its settings.</p>
+<h2>Packages</h2><div class="cards">${packages.join('')}</div>
 ${partial}${cards.join('\n') || '<p class="muted">No applications.</p>'}`;
 }
 

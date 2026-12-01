@@ -114,7 +114,15 @@ Adres linku pochodzi tylko z konfiguracji: `APP_URL_<CLIENT_ID>` (np. `APP_URL_D
 localhost. Inny adres albo jego brak daje napis „Address not configured”. DI Decision nie ma linku, bo konsola pdi
 działa tylko lokalnie (DA4). DI Channels też nie, bo ustawia się go w Slacku. Konsola nie trzyma sekretów ani stanu
 połączeń innych aplikacji: sekrety podpisu, tokeny i stan połączeń zostają w każdej aplikacji, a strona do nich
-odsyła. Nic z tej strony nie trafia do dziennika zmian.
+odsyła. Oglądanie tej strony nie trafia do dziennika zmian.
+
+**Pakiety** ([plan](docs/plan-admin-console-packages.md), zasady w `dbqm45/pdi` `docs/pakiety-suity.md`): na karcie
+aplikacji „On”/„Off” i przycisk „Turn off”/„Turn on”, nad kartami pakiety (Release, Definition, Agentic delivery,
+Quality gate) z tym, co organizacja ma włączone. „Włączona” znaczy tylko, że konsola oferuje role aplikacji ludziom
+tej organizacji: aplikacja sama działa dalej (DS2). Organizacja bez wyboru ma włączone wszystko; baza pamięta tylko
+wyłączone (`admin_applications_off`). DI Channels wymaga DI Definition lub DI Decision. Wyłączenie wymaga, by nikt z
+organizacji nie miał roli w aplikacji (role są dziś realmowe), a DI Admin Console jest zawsze włączona. Każda zmiana
+idzie do dziennika (`app_turned_off`, `app_turned_on`).
 
 ### Połączone narzędzia (Connections, krok 1 i 1b)
 

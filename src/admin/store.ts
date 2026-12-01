@@ -54,6 +54,10 @@ export interface AdminStore {
   useInvitation(id: string, sub: string, at: Date): Promise<boolean>;
   /** Revokes an open invitation of the organization; false when there was none. */
   revokeInvitation(organization: string, id: string, at: Date): Promise<boolean>;
+  /** The applications (client ids) the organization has turned off; none means every application is on. */
+  appsOff(organization: string): Promise<string[]>;
+  /** Turns an application off (`off`) or on again in the organization; `by` is the admin's subject. */
+  setAppOff(organization: string, clientId: string, off: boolean, by: string): Promise<void>;
 }
 
 interface InvitationRow {
@@ -120,6 +124,17 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
       );
       return rowCount === 1;
     },
+    async appsOff(organization) {
+      const { rows } = await pool.query<{ client_id: string }>('SELECT client_id FROM admin_applications_off WHERE organization = $1 ORDER BY client_id', [organization]);
+      return rows.map((r) => r.client_id);
+    },
+    async setAppOff(organization, clientId, off, by) {
+      if (off) {
+        await pool.query('INSERT INTO admin_applications_off (organization, client_id, turned_off_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [organization, clientId, by]);
+      } else {
+        await pool.query('DELETE FROM admin_applications_off WHERE organization = $1 AND client_id = $2', [organization, clientId]);
+      }
+    },
     async latest(organization, limit) {
       const { rows } = await pool.query<{ organization: string; actor_sub: string; actor_name: string; kind: string; subject: string; at: Date }>(
         'SELECT organization, actor_sub, actor_name, kind, subject, at FROM admin_events WHERE organization = $1 ORDER BY at DESC, id DESC LIMIT $2',
@@ -132,8 +147,9 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
 
 /** For tests and for running without a database. */
 export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
-  sessions: Map<string, AdminSession>; events: AdminEvent[]; invitationsByHash: Map<string, Invitation>;
+  sessions: Map<string, AdminSession>; events: AdminEvent[]; invitationsByHash: Map<string, Invitation>; off: Set<string>;
 } {
+  const off = new Set<string>();
   const sessions = new Map<string, AdminSession>();
   const events: AdminEvent[] = [];
   const invitations = new Map<string, Invitation>();
@@ -142,6 +158,14 @@ export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
     sessions,
     events,
     invitationsByHash: invitations,
+    off,
+    async appsOff(organization) {
+      return [...off].filter((k) => k.startsWith(`${organization}\n`)).map((k) => k.slice(organization.length + 1)).sort();
+    },
+    async setAppOff(organization, clientId, turnOff) {
+      if (turnOff) off.add(`${organization}\n${clientId}`);
+      else off.delete(`${organization}\n${clientId}`);
+    },
     async createInvitation(tokenHash, i) {
       invitations.set(tokenHash, { ...i, createdAt: new Date(now()), usedAt: null, usedBySub: null, revokedAt: null });
     },

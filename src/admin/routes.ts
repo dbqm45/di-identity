@@ -6,13 +6,15 @@ import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
 import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, refusal } from './pages.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
+import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp } from './packages.ts';
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
 
 /**
  * The admin console, stage AC1 (docs/plan-admin-console.md): people of the admin's organizations, their product
  * roles, the organizations' agents and the change log; AC1b.1 (docs/plan-admin-console-ac1b.md): invitations by link; AC2 step 1
  * (docs/plan-admin-console-ac2.md): the suite's applications, read only; Connections step 1 (docs/plan-admin-console-connections.md):
- * the external tools each application connects to, read only, with the state each application reports (step 1b). Sign-in through the suite (client `di-admin`, code flow with
+ * the external tools each application connects to, read only, with the state each application reports (step 1b); packages
+ * (docs/plan-admin-console-packages.md): applications turned on or off per organization, with the dependencies between them. Sign-in through the suite (client `di-admin`, code flow with
  * PKCE); the access token is checked by the template's verifier; only a person with `di-admin:admin` gets in, and
  * only to the organizations in their token. Sessions live in the store (only a SHA-256 of the cookie value); every
  * change needs the form token of the session and this origin, and goes to the log.
@@ -185,7 +187,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       if (identity.kind !== 'person') return html(reply, 403, refusal('An invitation is for a person, not an agent.'));
       if (!(await input.store.useInvitation(invitation.id, identity.sub, new Date(now())))) return html(reply, 410, refusal(GONE));
       const { person } = await input.directory.join(invitation.organization, identity.sub);
-      const granted = invitation.roles.filter((r) => !person.roles.includes(r));
+      // An application turned off since the invitation was made: its roles are left out (packages).
+      const { on } = await onIn(invitation.organization);
+      const granted = invitation.roles.filter((r) => !person.roles.includes(r) && !roleOfOffApp(r, on));
       for (const role of granted) await input.directory.grant(person.id, role);
       await input.store.record({
         organization: invitation.organization, actorSub: identity.sub, actorName: identity.name, kind: 'invitation_accepted',
@@ -213,22 +217,33 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return reply.redirect(`/admin/o/${found.session.organizations[0]}/people`);
   });
 
+  /** What the organization has on (every application unless an admin turned it off), and the products limited to those. */
+  const onIn = async (org: string) => {
+    const all = [...new Set([...Object.keys(input.products), ...input.applications.map((a) => a.clientId)])];
+    const on = appsOn(all, await input.store.appsOff(org));
+    return { on, products: Object.fromEntries(Object.entries(input.products).filter(([client]) => on.has(client))) };
+  };
+  const nameOf = (clientId: string) => input.applications.find((a) => a.clientId === clientId)?.name ?? clientId;
+
   const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
     if (!found.session.organizations.includes(org)) return html(reply, 404, refusal('No such organization.'));
     const ctx = { session: found.session, org, section };
-    if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), input.products, found.session.csrf)));
+    if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), (await onIn(org)).products, found.session.csrf)));
     if (section === 'invitations') {
-      return html(reply, 200, page(ctx, invitationsBody(org, await input.store.invitations(org), input.products, found.session.csrf, new Date(now()))));
+      return html(reply, 200, page(ctx, invitationsBody(org, await input.store.invitations(org), (await onIn(org)).products, found.session.csrf, new Date(now()))));
     }
     if (section === 'sign-in') {
       const [provider, domains] = await Promise.all([input.directory.provider(org), input.directory.domains(org)]);
       return html(reply, 200, page(ctx, signInBody(org, provider, domains, found.session.csrf, `${input.issuer}/broker/org-${org}/endpoint`)));
     }
     if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), found.session.csrf)));
-    if (section === 'apps') return html(reply, 200, page(ctx, appsBody(org, input.applications, await input.directory.roleHolders(org))));
+    if (section === 'apps') {
+      const [holders, { on }] = await Promise.all([input.directory.roleHolders(org), onIn(org)]);
+      return html(reply, 200, page(ctx, appsBody(org, input.applications, holders, { on, csrf: found.session.csrf })));
+    }
     if (section === 'connections') {
       // The page renders whatever the applications answer; a failing source only leaves every state unknown.
       const states = await (input.connectionStates ?? statesNotReported)(org).catch(() => ({}));
@@ -341,6 +356,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       if (!productRole(role)) return html(reply, 400, refusal('No such product role.'));
       const found = await personIn(reply, org, id);
       if (!found) return reply;
+      if (action === 'grant' && roleOfOffApp(role, (await onIn(org)).on)) {
+        return html(reply, 409, refusal(`${nameOf(role.split(':')[0]!)} is off in this organization: turn it on on the Applications page first.`));
+      }
       if (action === 'revoke' && role === ADMIN_ROLE && lastAdmin(found.people, id)) {
         return html(reply, 409, refusal('The organization would be left without its last administrator.'));
       }
@@ -357,6 +375,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     const given = (request.body as Record<string, unknown>).role;
     const roles = [...new Set([given ?? []].flat().map(String))].sort();
     if (!roles.length || !roles.every(productRole)) return html(reply, 400, refusal('Choose at least one product role.'));
+    const { on } = await onIn(org);
+    const offRole = roles.find((r) => roleOfOffApp(r, on));
+    if (offRole) return html(reply, 409, refusal(`${nameOf(offRole.split(':')[0]!)} is off in this organization: turn it on on the Applications page first.`));
     const token = random();
     await input.store.createInvitation(sha256(token), {
       id: randomUUID(), organization: org, roles, createdBySub: session.sub, createdByName: session.name, expiresAt: new Date(now() + INVITATION_TTL_MS),
@@ -374,6 +395,36 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     await record(session, org, 'invitation_revoked', id);
     return back(reply, org, 'invitations');
   });
+
+  // Packages (docs/plan-admin-console-packages.md): an application turned on or off in the organization, within the
+  // dependencies of REQUIREMENTS. Turning off needs no holder of its roles left in the organization.
+  for (const action of ['turn-on', 'turn-off'] as const) {
+    app.post(`/admin/o/:org/apps/:clientId/${action}`, async (request, reply) => {
+      const { org, clientId } = request.params as { org: string; clientId: string };
+      const session = await change(request, reply, org);
+      if (!session) return reply;
+      const appRoles = Object.hasOwn(input.products, clientId) ? input.products[clientId]! : input.applications.find((a) => a.clientId === clientId)?.roles;
+      if (!appRoles) return html(reply, 404, refusal('No such application.'));
+      const { on } = await onIn(org);
+      if (action === 'turn-on') {
+        if (on.has(clientId)) return back(reply, org, 'apps');
+        const why = cannotTurnOn(clientId, on, nameOf);
+        if (why) return html(reply, 409, refusal(why));
+        await input.store.setAppOff(org, clientId, false, session.sub);
+        await record(session, org, 'app_turned_on', nameOf(clientId));
+        return back(reply, org, 'apps');
+      }
+      if (!on.has(clientId)) return back(reply, org, 'apps');
+      const holders = await input.directory.roleHolders(org);
+      const roles = appRoles.map((r) => holders.roles[`${clientId}:${r}`] ?? { people: [], agents: [] });
+      const count = { people: new Set(roles.flatMap((h) => h.people)).size, agents: new Set(roles.flatMap((h) => h.agents)).size };
+      const why = cannotTurnOff(clientId, on, count, nameOf);
+      if (why) return html(reply, 409, refusal(why));
+      await input.store.setAppOff(org, clientId, true, session.sub);
+      await record(session, org, 'app_turned_off', nameOf(clientId));
+      return back(reply, org, 'apps');
+    });
+  }
 
   app.post('/admin/o/:org/sign-in', async (request, reply) => {
     const { org } = request.params as { org: string };

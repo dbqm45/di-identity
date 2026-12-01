@@ -518,10 +518,10 @@ test('AC-31: one card per product of suite.json (not DI Identity) with role coun
   assert.match(res.body, /<a href="\/admin\/o\/acme\/apps" class="on">Applications<\/a>/);
   assert.match(String(res.headers['content-security-policy']), /default-src 'none'/);
   assert.doesNotMatch(res.body, /<script/i);
-  const cards = [...res.body.matchAll(/<section class="app" data-app="([^"]+)">/g)].map((m) => m[1]);
+  const cards = [...res.body.matchAll(/<section class="app" data-app="([^"]+)" data-on="true">/g)].map((m) => m[1]);
   assert.deepEqual(cards, loadSuite().clients.map((c) => c.clientId).filter((c) => c !== 'di-identity'));
   assert.doesNotMatch(res.body, /data-app="di-identity"/);
-  const card = (id: string) => new RegExp(`data-app="${id}">([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
+  const card = (id: string) => new RegExp(`data-app="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
   const release = card('di-release');
   assert.match(release, /<h2>DI Release <span class="muted">di-release<\/span><\/h2>/);
   assert.match(release, /ShipScope: deployments/);
@@ -532,8 +532,11 @@ test('AC-31: one card per product of suite.json (not DI Identity) with role coun
   assert.match(card('di-admin'), /<span class="role">admin<\/span><\/td><td>1<\/td><td>0<\/td>/);
   assert.match(card('di-admin'), /This console\./);
   assert.match(card('sprintdeck'), /0 people and 0 agents of acme have a role here\./);
-  // Read only: the only form is signing out, and nothing goes to the change log.
-  assert.deepEqual([...res.body.matchAll(/<form[^>]*action="([^"]+)"/g)].map((m) => m[1]), ['/admin/logout']);
+  // Every application is on in an organization that chose nothing; the only forms are signing out and turning one off
+  // (not the console itself), and showing the page writes nothing to the change log.
+  assert.deepEqual([...res.body.matchAll(/<form[^>]*action="([^"]+)"/g)].map((m) => m[1]),
+    ['/admin/logout', ...cards.filter((c) => c !== 'di-admin').map((c) => `/admin/o/acme/apps/${c}/turn-off`)]);
+  assert.match(card('di-admin'), /On<\/span> <span class="muted">always/);
   assert.deepEqual(store.events, []);
   assert.match(res.body, /Signing secrets, tokens and the state of each application's connections .* are managed in the application itself/);
 });
@@ -542,7 +545,7 @@ test('AC-32: service connections through DI Identity and the public clients show
   const { app, issuer } = setup();
   const { session } = await signIn(app, issuer);
   const body = (await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body;
-  const card = (id: string) => new RegExp(`data-app="${id}">([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
+  const card = (id: string) => new RegExp(`data-app="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
   assert.match(card('di-channels'), /<li>DI Channels can read from DI Identity \(role <code>people-reader<\/code>\): DI Channels finds the suite person behind a Slack user by e-mail\.<\/li>/);
   assert.match(card('di-release'), /<h3>Connections through DI Identity<\/h3><p class="muted">None\.<\/p>/);
   assert.match(card('di-decision'), /<h3>Also signs in through<\/h3><ul><li>DI Decision MCP <span class="muted">di-decision-mcp<\/span> — Lets Claude Code use DI Decision/);
@@ -561,7 +564,7 @@ test('AC-33: "Open settings" links only to https addresses (http on localhost) f
   const { session } = await signIn(app, issuer);
   const res = await app.inject({ url: '/admin/o/acme/apps?url=https://evil.example', headers: { cookie: session, host: 'evil.example', 'x-forwarded-host': 'evil.example' } });
   assert.doesNotMatch(res.body, /evil/);
-  const card = (id: string) => new RegExp(`data-app="${id}">([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
+  const card = (id: string) => new RegExp(`data-app="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
   assert.match(card('di-release'), /<a href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer">Open settings<\/a>/);
   assert.match(card('di-release'), /open the workspace, then Settings/);
   assert.match(card('di-definition'), /<a href="http:\/\/localhost:4317\/#\/settings"/);
@@ -801,4 +804,74 @@ test('AC-43: applications without an address or a secret are not asked; the page
   const res = await broken.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: s2 } });
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /State not reported yet/);
+});
+
+// --- Packages (docs/plan-admin-console-packages.md): applications on or off per organization ---
+
+const appsCsrf = async (app: App, session: string) => csrfOf((await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body);
+
+test('AP-01: the packages show on the Applications page with what the organization has on, and members outside the console', async () => {
+  const { app, issuer, store } = setup();
+  const { session } = await signIn(app, issuer);
+  store.off.add('acme\nsprintdeck');
+  store.off.add('acme\ndi-release-control');
+  const res = await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } });
+  const pkg = (name: string) => new RegExp(`data-package="${name}">([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
+  assert.match(pkg('Release'), /<h2>Release <span class="state state-warn">1 off<\/span><\/h2><p>DI Release <span class="state state-ok">on<\/span>, DI Release Control <span class="state state-off">off<\/span><\/p>/);
+  assert.match(pkg('Definition'), /complete/);
+  assert.match(pkg('Agentic delivery'), /DI Decision <span class="state state-ok">on<\/span>, DI Agent Factory <span class="muted">\(runs in each repository&#39;s CI\)<\/span>, DI Team <span class="muted">\(planned\)<\/span>/);
+  assert.match(res.body, /data-app="sprintdeck" data-on="false">[\s\S]*?Off<\/span> <form class="inline" method="post" action="\/admin\/o\/acme\/apps\/sprintdeck\/turn-on">/);
+  assert.match(res.body, /data-app="di-channels" data-on="true">[\s\S]*?Needs DI Definition or DI Decision on\./);
+});
+
+test('AP-02: turning off and on again is logged; a dependency or a role holder left in the organization refuses it', async () => {
+  const { app, issuer, store } = setup();
+  const { session } = await signIn(app, issuer);
+  const csrf = await appsCsrf(app, session!);
+  const turn = (id: string, action: 'turn-on' | 'turn-off', form: Record<string, string> = { csrf }) => post(app, `/admin/o/acme/apps/${id}/${action}`, session!, form);
+
+  assert.equal((await turn('di-definition', 'turn-off')).statusCode, 303, 'DI Channels still has DI Decision');
+  const stranded = await turn('di-decision', 'turn-off');
+  assert.equal(stranded.statusCode, 409);
+  assert.match(stranded.body, /DI Channels would be left without DI Decision: turn it off first\./);
+  assert.equal((await turn('di-channels', 'turn-off')).statusCode, 303);
+  const held = await turn('di-decision', 'turn-off');
+  assert.equal(held.statusCode, 409);
+  assert.match(held.body, /1 agent of this organization still hold a role in DI Decision/);
+  const release = await turn('di-release', 'turn-off');
+  assert.match(release.body, /1 person and 1 agent of this organization still hold a role in DI Release/);
+  const self = await turn('di-admin', 'turn-off');
+  assert.equal(self.statusCode, 409);
+  assert.match(self.body, /is this console; it cannot be turned off/);
+  assert.equal((await turn('di-identity', 'turn-off')).statusCode, 404);
+  assert.equal((await turn('nope', 'turn-off')).statusCode, 404);
+  assert.equal((await turn('di-channels', 'turn-off', { csrf: 'x' })).statusCode, 403, 'the form token is checked');
+  assert.equal((await turn('di-channels', 'turn-on')).statusCode, 303);
+  assert.deepEqual(await store.appsOff('acme'), ['di-definition']);
+  assert.deepEqual(await store.appsOff('globex'), []);
+  assert.deepEqual(store.events.map((e) => [e.kind, e.subject]), [
+    ['app_turned_off', 'DI Definition'], ['app_turned_off', 'DI Channels'], ['app_turned_on', 'DI Channels'],
+  ]);
+  // Another organization's applications are not the admin's to change.
+  assert.equal((await post(app, '/admin/o/globex/apps/di-channels/turn-off', session!, { csrf })).statusCode, 404);
+});
+
+test('AP-03: an application that is off has its roles neither offered, granted, invited to nor given on joining', async () => {
+  const { app, issuer, store, people } = setup();
+  const { session } = await signIn(app, issuer);
+  const before = await invite(app, session!, ['di-release:viewer']);
+  const link = linkOf(before.body);
+  store.off.add('acme\ndi-release');
+  const page = await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session } });
+  assert.doesNotMatch(page.body, /<option>di-release:/);
+  const csrf = csrfOf(page.body);
+  const grant = await post(app, '/admin/o/acme/people/p-ola/grant', session!, { csrf, role: 'di-release:viewer' });
+  assert.equal(grant.statusCode, 409);
+  assert.match(grant.body, /DI Release is off in this organization: turn it on on the Applications page first\./);
+  assert.equal((await post(app, '/admin/o/acme/people/p-ola/revoke', session!, { csrf, role: 'di-release:editor' })).statusCode, 303, 'taking a role away still works');
+  const refused = await invite(app, session!, ['di-release:viewer']);
+  assert.equal(refused.statusCode, 409);
+  const joined = await join(app, issuer, link);
+  assert.equal(joined.statusCode, 200);
+  assert.deepEqual(people.get('acme')!.find((p) => p.id === JOIN_SUB)!.roles, [], 'the invitation made before the application was turned off gives none of its roles');
 });
