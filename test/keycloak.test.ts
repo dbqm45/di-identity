@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { test } from 'node:test';
-import { createVerifier, discoveryJwks } from '../src/auth/oidc.ts';
+import { createVerifier, discoveryJwks, rolesIn } from '../src/auth/oidc.ts';
 import { buildApp } from '../src/app.ts';
 import { keycloakAdmin, keycloakServiceAdmin } from '../src/keycloak/admin.ts';
 import { memoryEventStore } from '../src/events/store.ts';
@@ -41,6 +41,8 @@ const agentToken = (clientId: string, key: KeyObject, kid: string) =>
     client_id: clientId,
     client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
     client_assertion: agentAssertion(clientId, key, kid),
+    // As every app and agent asks (docs/plan-role-per-organizacja.md): the organization claim comes only with it.
+    scope: 'organization:*',
   });
 
 /**
@@ -133,7 +135,7 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
   await admin.create(`${R}/clients`, { clientId: login, publicClient: true, directAccessGrantsEnabled: true, standardFlowEnabled: false });
 
   await t.test('a person token carries sub, name, organization and product roles, no email by default', async () => {
-    const res = await tokenRequest({ grant_type: 'password', client_id: login, username: `ola-${run}`, password: 'test-only', scope: 'openid' });
+    const res = await tokenRequest({ grant_type: 'password', client_id: login, username: `ola-${run}`, password: 'test-only', scope: 'openid organization:*' });
     assert.equal(res.status, 200);
     const verifier = createVerifier({ issuer, audience: 'di-release', authorizedParties: [login], fetchJwks: discoveryJwks(issuer) });
     const id = await verifier.verify(String(res.body.access_token));
@@ -146,10 +148,58 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     // Product roles also in the ID token, for apps that read roles from it (DI Release Control).
     const idClaims = JSON.parse(Buffer.from(String(res.body.id_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
     assert.deepEqual((idClaims.resource_access as Record<string, { roles: string[] }>)['di-release']?.roles, ['editor']);
-    assert.deepEqual(idClaims.organization, [run]);
+    // With the organization roles mapper the claim is an object keyed by alias (docs/plan-role-per-organizacja.md).
+    assert.deepEqual(Object.keys(idClaims.organization as Record<string, unknown>), [run]);
     // Without being an authorized party, the same token is refused by di-release.
     const strict = createVerifier({ issuer, audience: 'di-release', fetchJwks: discoveryJwks(issuer) });
     await assert.rejects(strict.verify(String(res.body.access_token)), /issued to another application/);
+  });
+
+  // Roles per organization (docs/plan-role-per-organizacja.md, step 3): Keycloak 26.7 organization groups with role
+  // mappings, a person in two organizations, asked as the apps ask (organization:*). Pins the claim shape the apps read.
+  await t.test('roles from organization groups come per organization, only under organization.<alias>', async (st) => {
+    const other = `${run}-b`;
+    await createOrganization(admin, { realm: suite.realm, alias: other, name: `Test ${other}`, domain: `${other}.test` });
+    assert.equal(await addMember(admin, { realm: suite.realm, organization: other, who: `ola@${run}.test` }), true);
+    const clientId = async (name: string) => (await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=${name}`))[0]!.id;
+    const release = await clientId('di-release');
+    const inGroup = async (alias: string, role: string) => {
+      const org = await organizationByAlias(admin, suite.realm, alias);
+      const group = await admin.create(`${R}/organizations/${org.id}/groups`, { name: `di-release-${role}` });
+      const roleRep = await admin.call<Record<string, unknown>>('GET', `${R}/clients/${release}/roles/${role}`);
+      await admin.call('POST', `${R}/organizations/${org.id}/groups/${group}/role-mappings/clients/${release}`, [roleRep]);
+      await admin.call('PUT', `${R}/organizations/${org.id}/groups/${group}/members/${person}`);
+    };
+    // Whatever happens below, the tests after this one see the person in one organization and without groups.
+    const own = await organizationByAlias(admin, suite.realm, run);
+    st.after(async () => {
+      for (const g of await admin.call<{ id: string }[]>('GET', `${R}/organizations/${own.id}/groups`)) await admin.call('DELETE', `${R}/organizations/${own.id}/groups/${g.id}`);
+      const second = await organizationByAlias(admin, suite.realm, other);
+      await admin.call('DELETE', `${R}/organizations/${second.id}`).catch(() => {});
+    });
+    await inGroup(run, 'admin');
+    await inGroup(other, 'viewer');
+    const res = await tokenRequest({ grant_type: 'password', client_id: login, username: `ola-${run}`, password: 'test-only', scope: 'openid organization:*' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const claimsOf = (jwt: unknown) => JSON.parse(Buffer.from(String(jwt).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
+    for (const claims of [claimsOf(res.body.access_token), claimsOf(res.body.id_token)]) {
+      const org = claims.organization as Record<string, { resource_access?: Record<string, { roles: string[] }> }>;
+      assert.deepEqual(org[run]?.resource_access?.['di-release']?.roles, ['admin'], JSON.stringify(claims.organization));
+      assert.deepEqual(org[other]?.resource_access?.['di-release']?.roles, ['viewer']);
+      // Never in the plain resource_access: there only the realm-wide role (editor, granted above).
+      assert.deepEqual((claims.resource_access as Record<string, { roles: string[] }>)['di-release']?.roles, ['editor']);
+    }
+    const verifier = createVerifier({ issuer, audience: 'di-release', authorizedParties: [login], fetchJwks: discoveryJwks(issuer) });
+    const id = await verifier.verify(String(res.body.access_token));
+    assert.deepEqual(rolesIn(id, run), ['admin']);
+    assert.deepEqual(rolesIn(id, other), ['viewer']);
+    // Leaving an organization takes its roles away; the other organization's stay.
+    const otherOrg = await organizationByAlias(admin, suite.realm, other);
+    await admin.call('DELETE', `${R}/organizations/${otherOrg.id}/members/${person}`);
+    const after = await tokenRequest({ grant_type: 'password', client_id: login, username: `ola-${run}`, password: 'test-only', scope: 'openid organization:*' });
+    const left = claimsOf(after.body.access_token).organization as Record<string, { resource_access?: Record<string, { roles: string[] }> }>;
+    assert.deepEqual(Object.keys(left), [run]);
+    assert.deepEqual(left[run]?.resource_access?.['di-release']?.roles, ['admin']);
   });
 
   // The remote MCP server of pdi (dbqm45/pdi docs/plan-mcp-zdalny.md) is a resource server of DI Decision; Claude Code
@@ -190,7 +240,9 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual([claims.aud].flat(), ['di-decision']);
     // Only DI Decision's roles, although the person also has a role in DI Release.
     assert.deepEqual(claims.resource_access, { 'di-decision': { roles: ['viewer'] } });
-    assert.deepEqual(claims.organization, [run]);
+    // Without organization:* no organization claim: it comes only from the built-in organization scope
+    // (docs/plan-role-per-organizacja.md), which pdi advertises to MCP clients.
+    assert.equal(claims.organization, undefined);
     assert.equal(claims.email, undefined);
     await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-decision:viewer' });
   });

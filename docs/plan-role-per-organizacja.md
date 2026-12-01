@@ -112,9 +112,15 @@ Odrzucone:
    Każda działa po tym kroku z dzisiejszym realmem bez zmian.
    Zrobione: szablon (`organizationRoles`, `rolesIn()`, `requireRoleIn()`), di-identity (to samo; konsola prosi o
    `organization:*` i otwiera tylko organizacje, w których osoba jest adminem konsoli).
-3. **`configure`**: mapper grup organizacji z rolami (`addGroupRoleMappings`) w zakresie `suite-identity`. Test na
-   prawdziwym Keycloak przypina obie tabele wyżej (osoba w jednej i dwóch organizacjach, token ID, agent,
-   `organization:*`).
+3. **`configure`** — **zrobione**: mapper grup organizacji z rolami (`addGroupRoleMappings`) we **wbudowanym** zakresie
+   `organization`, a nasz mapper członkostwa usunięty z `suite-identity`. Zmierzone na Keycloak 26.7.5 na świeżych
+   realmach: dwa mappery członkostwa (nasz w `suite-identity` i wbudowany, dołączany przez `organization:*`) dają
+   pusty claim w części realmów (mappery bez stałej kolejności; nasz + wbudowany z mapperem grup: 3/10, nasz z mapperem
+   grup: 5/8), sam wbudowany z mapperem grup: 10/10 dla osoby i agenta. Skutek: token bez `organization:*` nie ma
+   claimu `organization` — aplikacje proszą o niego od kroku 2, agent prosi o `scope=organization:*` w
+   `client_credentials`. Test na prawdziwym Keycloak: osoba w dwóch organizacjach (role każdej tylko w jej wpisie, nie w
+   zwykłym `resource_access`, także w tokenie ID), opuszczenie organizacji, agent, brak claimu bez zakresu; trzy
+   przebiegi z rzędu bez błędu.
 4. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
    grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
    ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
