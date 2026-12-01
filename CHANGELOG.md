@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.23] - 2026-12-01
+
+### Added
+
+- **admin:** count only the roles held in the organization (#30)
+
 ## [0.1.22] - 2026-12-01
 
 ### Added
