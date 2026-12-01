@@ -334,14 +334,18 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.equal((await getOrgProvider(service, suite.realm, run))?.kind, 'oidc');
     await assert.rejects(setOrgProvider(service, { ...input, domain: 'not-theirs.test' }), /domain/);
 
-    // No password page (DI1): after the e-mail-first page an e-mail goes to Google, never to a password form.
-    // An e-mail of the organization's domain should go to its own provider, but on Keycloak 26.4 it does not, also with
-    // Keycloak's own browser flow (there: the password form) and with the domain verified (checked 2026-11-30); open
-    // in README.md "Niesprawdzone".
+    // No password page (DI1): after the e-mail-first page an e-mail of the organization's domain goes to its own
+    // provider, any other e-mail to Google. Keycloak 26.4 sends a person who has a password of their own past the
+    // organization's provider (ola-<run> above has one, for the password-grant tests only; the suite's people have
+    // none), so such a person goes on to Google — never to a password form (checked 2026-12-01).
     const realm = await admin.call<{ browserFlow: string }>('GET', R);
     assert.equal(realm.browserFlow, BROWSER_FLOW);
-    assert.equal(await signInGoesTo('jan@elsewhere.test'), 'google');
-    assert.notEqual(await signInGoesTo(`ola@${run}.test`), 'password');
+    assert.equal(await signInGoesTo(`new-${run}@${run}.test`), `org-${run}`, 'a new person of the domain');
+    const known = await admin.create(`${R}/users`, { username: `kim-${run}`, email: `kim@${run}.test`, enabled: true, emailVerified: true });
+    await admin.call('POST', `${R}/organizations/${org.id}/members`, known);
+    assert.equal(await signInGoesTo(`kim@${run}.test`), `org-${run}`, 'a member without a password');
+    assert.equal(await signInGoesTo(`ola@${run}.test`), 'google', 'a test person with a password');
+    assert.equal(await signInGoesTo('jan@elsewhere.test'), 'google', 'another domain');
 
     assert.equal(await removeOrgProvider(service, suite.realm, run), true);
     assert.equal(await getOrgProvider(service, suite.realm, run), null);
