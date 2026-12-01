@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.22] - 2026-12-01
+
+### Added
+
+- **admin:** grant roles per organization and move the realm-wide ones (#29)
+
 ## [0.1.21] - 2026-12-01
 
 ### Added
