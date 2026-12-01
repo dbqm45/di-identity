@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.18] - 2026-12-01
+
+### Added
+
+- **admin:** turn applications on or off per organization by package (#23)
+
 ## [0.1.17] - 2026-12-01
 
 ### Added
