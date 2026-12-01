@@ -325,7 +325,12 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const products = Object.fromEntries(suite.clients.filter((c) => c.clientId !== 'di-identity').map((c) => [c.clientId, c.roles]));
     const outsider = await admin.create(`${R}/users`, { username: `outsider-${run}`, enabled: true });
     await grantRole(admin, { realm: suite.realm, who: outsider, role: 'di-release:editor' });
-    const { roles, complete } = await keycloakDirectory(service, suite.realm, products).roleHolders(run);
+    // Only roles held through the organization's groups count (step 6): the person's realm-wide editor does not,
+    // the same role given in the organization does.
+    const directory = keycloakDirectory(service, suite.realm, products);
+    assert.deepEqual((await directory.roleHolders(run)).roles['di-release:editor'], { people: [], agents: [] });
+    await directory.grant(run, person, 'di-release:editor');
+    const { roles, complete } = await directory.roleHolders(run);
     assert.equal(complete, true);
     assert.deepEqual(roles['di-release:editor'], { people: [person], agents: [] });
     assert.deepEqual(roles['di-decision:viewer'], { people: [], agents: [agent.sub] });

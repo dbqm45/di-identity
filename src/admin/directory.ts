@@ -19,8 +19,8 @@ export interface Person {
   /** Product roles in this organization (through its role groups) as `<client>:<role>`. */
   roles: string[];
   /**
-   * Product roles granted before roles per organization, valid in every organization of the person
-   * (docs/plan-role-per-organizacja.md); `identity roles migrate` (step 5) moves them into the organizations' groups.
+   * Product roles granted realm-wide before roles per organization: they give nothing in any organization any more
+   * (step 6 of docs/plan-role-per-organizacja.md); `identity roles migrate apply` moves them into the groups.
    */
   legacyRoles: string[];
 }
@@ -56,7 +56,7 @@ export interface Directory {
   agents(organization: string): Promise<AgentView[]>;
   /**
    * Who of the organization holds each product role (`<client>:<role>`), read per role rather than per person.
-   * `complete` is false when a role has more holders in the whole realm than the console reads (ROLE_HOLDERS_MAX).
+   * `complete` is false when a role group has more members than the console reads (GROUP_MEMBERS_MAX).
    */
   roleHolders(organization: string): Promise<{ roles: Record<string, RoleHolders>; complete: boolean }>;
   setAgent(clientId: string, enabled: boolean): Promise<void>;
@@ -164,6 +164,8 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
       return listAgents(admin, realm, organization);
     },
     async roleHolders(organization) {
+      // Only holders through the organization's role groups (roles per organization, step 6 of
+      // docs/plan-role-per-organizacja.md): a realm-wide grant gives nothing in any organization.
       const org = await organizationByAlias(admin, realm, organization);
       const members = await admin.call<Member[]>('GET', `${R}/organizations/${org.id}/members?max=1000&briefRepresentation=true`);
       const people = new Set<string>();
@@ -172,41 +174,15 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
         if (m.username?.startsWith('service-account-agent-')) agents.add(m.id);
         else if (!m.username?.startsWith('service-account-')) people.add(m.id);
       }
-      let complete = true;
-      const usersInRole = async (clientUuid: string, role: string): Promise<string[]> => {
-        const out: string[] = [];
-        for (let first = 0; first < ROLE_HOLDERS_MAX; first += ROLE_HOLDERS_PAGE) {
-          const page = await admin.call<Member[]>('GET', `${R}/clients/${clientUuid}/roles/${encodeURIComponent(role)}/users?briefRepresentation=true&first=${first}&max=${ROLE_HOLDERS_PAGE}`);
-          out.push(...page.map((u) => u.id));
-          if (page.length < ROLE_HOLDERS_PAGE) return out;
-        }
-        complete = false;
-        return out;
-      };
-      const entries = await Promise.all(
-        Object.entries(products).map(async ([clientId, roles]) => {
-          const client = (await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=${encodeURIComponent(clientId)}`))[0];
-          return Promise.all(
-            roles.map(async (role): Promise<[string, RoleHolders]> => {
-              const ids = client ? await usersInRole(client.id, role) : [];
-              return [`${clientId}:${role}`, { people: ids.filter((id) => people.has(id)), agents: ids.filter((id) => agents.has(id)) }];
-            }),
-          );
-        }),
-      );
-      // Holders through the organization's role groups count too (roles per organization); a legacy realm-wide
-      // holder stays counted until migrated (step 5), since the token still gives that role here in the transition.
       const grouped = await orgRoleHolders(admin, realm, org.id);
-      const roles = Object.fromEntries(entries.flat()) as Record<string, RoleHolders>;
-      for (const [role, ids] of grouped.roles) {
-        const h = roles[role];
-        if (!h) continue;
-        for (const id of ids) {
-          if (people.has(id) && !h.people.includes(id)) h.people.push(id);
-          if (agents.has(id) && !h.agents.includes(id)) h.agents.push(id);
+      const roles: Record<string, RoleHolders> = {};
+      for (const [clientId, names] of Object.entries(products)) {
+        for (const role of names) {
+          const ids = grouped.roles.get(`${clientId}:${role}`) ?? [];
+          roles[`${clientId}:${role}`] = { people: ids.filter((id) => people.has(id)), agents: ids.filter((id) => agents.has(id)) };
         }
       }
-      return { roles, complete: complete && grouped.complete };
+      return { roles, complete: grouped.complete };
     },
     async setAgent(clientId, enabled) {
       await setAgentEnabled(admin, realm, clientId, enabled);

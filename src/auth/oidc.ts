@@ -26,7 +26,10 @@ export interface Identity {
   email?: string;
   /** Organization aliases the person belongs to (Keycloak Organizations). */
   organizations: string[];
-  /** Roles of this application (`resource_access[<audience>].roles`): realm-wide, the same in every organization. */
+  /**
+   * Roles of this application in the plain `resource_access[<audience>].roles`: realm-wide. People and agents get their
+   * roles per organization (`organizationRoles`); this is for service accounts of other suite applications.
+   */
   roles: string[];
   /**
    * Roles of this application per organization, when `organization` is an object (Keycloak 26.7 organization groups
@@ -94,17 +97,16 @@ const organizationRolesOf = (claim: unknown, audience: string): Record<string, s
 };
 
 /**
- * This application's roles of `identity` in `organization`: none outside it; the roles the token gives in that
- * organization; else, while the suite moves to roles per organization (step 6 of di-identity
- * docs/plan-role-per-organizacja.md ends it), the realm-wide `roles`.
+ * This application's roles of `identity` in `organization`: only the roles the token gives in that organization
+ * (`organization.<alias>.resource_access`, dbqm45/di-identity docs/plan-role-per-organizacja.md); none outside it, and
+ * never the realm-wide `roles` (step 6), which only service accounts of other suite applications still carry.
  * @param identity a verified identity
  * @param organization an organization alias
  * @returns the roles, possibly empty
  */
-export function rolesIn(identity: Pick<Identity, 'organizations' | 'roles' | 'organizationRoles'>, organization: string): string[] {
+export function rolesIn(identity: Pick<Identity, 'organizations' | 'organizationRoles'>, organization: string): string[] {
   if (!identity.organizations.includes(organization)) return [];
-  const own = identity.organizationRoles?.[organization];
-  return own && own.length ? own : identity.roles;
+  return identity.organizationRoles?.[organization] ?? [];
 }
 
 /** Reads the issuer's signing keys through OpenID discovery. */

@@ -54,7 +54,7 @@ export function peopleBody(org: string, people: Person[], products: Record<strin
     const roles = p.roles.map((r) =>
       `<span class="role">${escape(r)} <form class="inline" method="post" action="${base}/${escape(p.id)}/revoke">${csrfField(csrf)}<input type="hidden" name="role" value="${escape(r)}"><button type="submit" title="Take this role away">×</button></form></span>`).join('');
     const legacy = p.legacyRoles.filter((r) => !p.roles.includes(r)).map((r) =>
-      `<span class="role" title="Granted before roles per organization: valid in every organization of this person until it is migrated">${escape(r)} <span class="muted">(suite-wide)</span></span>`).join('');
+      `<span class="role" title="Granted realm-wide before roles per organization: it gives nothing here; move it with identity roles migrate apply">${escape(r)} <span class="muted">(suite-wide, not in effect)</span></span>`).join('');
     const grant = `<form class="inline" method="post" action="${base}/${escape(p.id)}/grant">${csrfField(csrf)}<select name="role">${
       options.filter((o) => !p.roles.includes(o)).map((o) => `<option>${escape(o)}</option>`).join('')}</select> <button type="submit">Grant</button></form>`;
     const remove = `<form class="inline" method="post" action="${base}/${escape(p.id)}/remove">${csrfField(csrf)}<button type="submit">Remove from ${escape(org)}</button></form>`;

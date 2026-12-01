@@ -127,11 +127,13 @@ test('roles per organization come from organization.<alias>.resource_access, onl
   assert.deepEqual(rolesIn(id, 'initech'), [], 'not a member');
 });
 
-test('while the suite moves to roles per organization, an organization without its own roles falls back to the realm-wide ones', async () => {
+test('realm-wide roles never count in an organization: only the roles the token gives there (step 6)', async () => {
   const listed = await verifier().verify(token());
   assert.equal(listed.organizationRoles, undefined);
-  assert.deepEqual(rolesIn(listed, 'acme'), ['editor']);
-  assert.deepEqual(rolesIn(listed, 'globex'), [], 'never outside the organizations of the token');
+  assert.deepEqual(listed.roles, ['editor'], 'still read, for service accounts');
+  assert.deepEqual(rolesIn(listed, 'acme'), []);
   const objectOnly = await verifier().verify(token({ organization: { acme: { id: '1' } } }));
-  assert.deepEqual(rolesIn(objectOnly, 'acme'), ['editor']);
+  assert.deepEqual(rolesIn(objectOnly, 'acme'), []);
+  const twoOrgs = await verifier().verify(token({ organization: { acme: { resource_access: { [AUDIENCE]: { roles: ['admin'] } } }, globex: { resource_access: { [AUDIENCE]: { roles: ['viewer'] } } } } }));
+  assert.deepEqual(rolesIn(twoOrgs, 'globex'), ['viewer'], 'an admin of acme is a viewer in globex');
 });
