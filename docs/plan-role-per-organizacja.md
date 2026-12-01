@@ -66,6 +66,24 @@ Wnioski:
   więc krok 2 przypina wybrany wariant testem na prawdziwym Keycloaku (osoba w dwóch organizacjach, agent, token ID),
   a przy każdej zmianie wersji Keycloak test to sprawdza.
 
+### Przejście bez przerwy (czysty realm, 26.7.5)
+
+Osoba w jednej organizacji (`one`) i w dwóch (`two`), zakres w żądaniu tokenu:
+
+| | `openid` | `openid organization:*` | `openid organization:acme` |
+|---|---|---|---|
+| dziś, `one` | `["acme"]` | `["acme"]` | `["acme"]` |
+| dziś, `two` | brak | `["globex","acme"]` | `["acme"]` |
+| z mapperem grup, `one` | `{acme:{resource_access…}}` | to samo | to samo |
+| z mapperem grup, `two` | `{}` | `{globex:{groups:[]}, acme:{resource_access…}}` | `{acme:{…}}` |
+
+`organization:<alias>` razem z `organization:*` to `invalid_scope`. Zakres `organization:*` działa **przed i po**
+zmianie, także dla osoby w dwóch organizacjach (członkostwo bez ról też jest w obiekcie). Aplikacje czytają dziś claim
+tylko jako listę (ShipScope `suite-oidc.js` `strings(c.organization)`, DI Definition `suite-login.ts`, DI Release
+Control `claimValues`, pdi `suite_login.py` i `mcp_auth.py`, Sprintdeck `oidc.ts`; szablon i di-identity już przyjmują
+obiekt). Mapper włączony przed nimi odciąłby je od suity. Stąd kolejność kroków niżej: **najpierw aplikacje**, potem
+`configure`.
+
 ## Propozycja: grupy organizacji z rolami (Keycloak ≥ 26.7)
 
 W każdej organizacji grupa na rolę aplikacji, np. `/di-release/editor`. Rolę dostaje się przez członkostwo w grupie
@@ -85,27 +103,29 @@ Odrzucone:
 1. **Keycloak 26.4 → 26.7** w di-identity (`compose.yaml`, CI) i di-deploy — **zrobione**: testy na prawdziwym
    Keycloak 26.7.5 przechodzą; na suicie z próby generalnej baza Keycloak zaktualizowała się przy starcie, `configure`
    przeszedł, `smoke.sh` 15/15, strona logowania realmu dla klientów `di-release` i `di-admin`.
-2. **`configure`**: mapper grup organizacji z rolami (`addGroupRoleMappings`) w zakresie `suite-identity`; klienci
-   produktów mają zakres `organization` jako opcjonalny, a aplikacje proszą o `openid organization:*`. Test na prawdziwym
-   Keycloak przypina tabelę wyżej. Zwykły `resource_access` z ról realmu zostaje do kroku 6 (okres przejściowy).
-3. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
+2. **Aplikacje gotowe na oba kształty** (przed jakąkolwiek zmianą w realmie): proszą o `openid organization:*`, przyjmują
+   `organization` jako listę albo obiekt, a role biorą z `organization[<swój alias>].resource_access.<klient>.roles`,
+   gdy są, inaczej — tylko w okresie przejściowym — ze zwykłego `resource_access`. Każda zna swoją organizację
+   (`PDI_SUITE_ORGANIZATION`, `CI_SUITE_ORGANIZATION`, `OIDC_ORGANIZATION`, `tenants.suite_organization` w ShipScope,
+   Sprintdeck). Kolejno: szablon `di-service-template` (`requireRole` per organizacja), di-identity, DI Definition,
+   DI Release Control, ShipScope (`suiteRole()` per powiązana przestrzeń), pdi (konsola i MCP), Sprintdeck, DI Channels.
+   Każda działa po tym kroku z dzisiejszym realmem bez zmian.
+3. **`configure`**: mapper grup organizacji z rolami (`addGroupRoleMappings`) w zakresie `suite-identity`. Test na
+   prawdziwym Keycloak przypina obie tabele wyżej (osoba w jednej i dwóch organizacjach, token ID, agent,
+   `organization:*`).
+4. **Konsola**: nadanie i odebranie roli to członkostwo w grupie organizacji (`grant`/`revoke` w `directory.ts`);
    grupy tworzone przy pierwszym użyciu; posiadacze ról per organizacja (`roleHolders()` czyta członków grup — znika
    ograniczenie pakietów); dostęp do konsoli organizacji tylko z `di-admin:admin` **tej** organizacji. Polecenia
    (`npm run identity -- grant …`, agenci) przechodzą na to samo.
-4. **Przeniesienie ról** (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
+5. **Przeniesienie ról** (polecenie, najpierw na sucho): każda rola osoby w realmie → grupa tej roli w **każdej**
    organizacji, do której należy (nikt nie traci dostępu), potem usunięcie przypisania w realmie. Idempotentne; wypisuje
    osoby z więcej niż jedną organizacją do przejrzenia przez admina.
-5. **Aplikacje** czytają role z claimu swojej organizacji (każda zna swoją: `PDI_SUITE_ORGANIZATION`,
-   `CI_SUITE_ORGANIZATION`, `OIDC_ORGANIZATION`, `tenants.suite_organization` w ShipScope): najpierw szablon
-   `di-service-template` (`requireRole`), potem di-identity, DI Definition, DI Release Control, ShipScope
-   (`suiteRole()` per powiązana przestrzeń), pdi (konsola i MCP), DI Channels. Na czas przejścia aplikacja przyjmuje
-   obie postaci claimu `organization` (lista albo obiekt) i — tylko w jednym wydaniu — role ze zwykłego
-   `resource_access`, gdy zagnieżdżonych brak.
-6. **Wyłączenie starego**: koniec czytania zwykłego `resource_access`, test na prawdziwym Keycloaku, że rola z innej
-   organizacji nie daje dostępu (osoba admin w `acme`, viewer w `globex` → w `globex` tylko viewer, także w konsoli).
-   Kontrakt (`dbqm45/di-contract`) dostaje opis claimu ról, jeśli inne usługi mają go czytać.
+6. **Wyłączenie starego**: aplikacje przestają czytać zwykły `resource_access`; test na prawdziwym Keycloak, że rola z
+   innej organizacji nie daje dostępu (osoba admin w `acme`, viewer w `globex` → w `globex` tylko viewer, także w
+   konsoli). Kontrakt (`dbqm45/di-contract`) dostaje opis claimu ról, jeśli inne usługi mają go czytać.
 
-Kolejność wdrożenia: 1 → 2 → 3 i 4 razem → 5 (aplikacja po aplikacji, każda działa w okresie przejściowym) → 6.
+Wdrożenie na serwerze: 1 → 2 (wszystkie aplikacje) → 3 → 4 i 5 razem → 6. Przed uruchomieniem serwera wszystko naraz
+jest bezpieczne, bo nie ma jeszcze ludzi do przeniesienia.
 
 ## Decyzje właściciela (2026-12-01)
 
