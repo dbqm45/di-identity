@@ -88,15 +88,27 @@ interface Named {
 
 const mapper = (name: string, protocolMapper: string, config: Record<string, string>) => ({ name, protocol: 'openid-connect', protocolMapper, config });
 
-const SCOPE_MAPPERS = [
-  mapper('organization', 'oidc-organization-membership-mapper', {
-    'claim.name': 'organization',
-    multivalued: 'true',
-    'jsonType.label': 'String',
+/**
+ * Roles per organization (docs/plan-role-per-organizacja.md): the built-in `organization` scope carries the
+ * organization claim, and with this mapper the claim is an object keyed by alias with each organization's roles from its
+ * groups (`organization.<alias>.resource_access.<client>.roles`). Apps and agents ask for `organization:*`. A second
+ * membership mapper in another scope makes the claim come out empty in about half the realms (measured on Keycloak
+ * 26.7.5: the mappers run in no fixed order), so the suite scope has none.
+ */
+const ORGANIZATION_SCOPE = 'organization';
+const ORGANIZATION_MAPPERS = [
+  mapper('organization roles', 'oidc-organization-group-membership-mapper', {
+    addGroupRoleMappings: 'true',
     'access.token.claim': 'true',
     'id.token.claim': 'true',
     'introspection.token.claim': 'true',
+    'userinfo.token.claim': 'false',
   }),
+];
+/** Mappers of the suite scope that an earlier version created and this one removes. */
+const RETIRED_SCOPE_MAPPERS = ['organization'];
+
+const SCOPE_MAPPERS = [
   // Product roles also in the ID token: applications that read roles from it (DI Release Control reads
   // `resource_access.di-release-control.roles` from the ID token) need them there; the built-in `roles` scope puts
   // them only in the access token (checked on Keycloak 26.4).
@@ -157,6 +169,18 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     const old = present.find((p) => p.name === m.name);
     if (old) await admin.call('PUT', `${R}/client-scopes/${scopeId}/protocol-mappers/models/${old.id}`, { ...m, id: old.id });
     else await admin.call('POST', `${R}/client-scopes/${scopeId}/protocol-mappers/models`, m);
+  }
+  for (const old of present.filter((p) => RETIRED_SCOPE_MAPPERS.includes(p.name ?? ''))) {
+    await admin.call('DELETE', `${R}/client-scopes/${scopeId}/protocol-mappers/models/${old.id}`);
+    log(`client scope ${SUITE_SCOPE}: removed the mapper ${old.name} (the organization claim comes from the ${ORGANIZATION_SCOPE} scope)`);
+  }
+  const orgScopeId = scopes.find((s) => s.name === ORGANIZATION_SCOPE)?.id;
+  if (!orgScopeId) throw new Error(`client scope ${ORGANIZATION_SCOPE} does not exist in realm ${suite.realm} (organizations not enabled?)`);
+  const orgPresent = await admin.call<Named[]>('GET', `${R}/client-scopes/${orgScopeId}/protocol-mappers/models`);
+  for (const m of ORGANIZATION_MAPPERS) {
+    const old = orgPresent.find((p) => p.name === m.name);
+    if (old) await admin.call('PUT', `${R}/client-scopes/${orgScopeId}/protocol-mappers/models/${old.id}`, { ...m, id: old.id });
+    else await admin.call('POST', `${R}/client-scopes/${orgScopeId}/protocol-mappers/models`, m);
   }
   const scopeIds = new Map((await admin.call<Named[]>('GET', `${R}/client-scopes`)).map((s) => [s.name ?? '', s.id]));
 

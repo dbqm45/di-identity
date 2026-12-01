@@ -32,7 +32,7 @@ Adres przekierowania: `REDIRECT_SPRINTDECK=<adres sprintdecka>/auth/suite/callba
 |---|---|---|
 | `sub` | identyfikator osoby w suicie | identyfikator agenta (konto usługowe) |
 | `azp` | klient aplikacji, której wydano token | `agent-<persona>-<organizacja>` |
-| `organization` | lista aliasów organizacji, np. `["acme"]` | tak samo |
+| `organization` | tylko gdy żądanie tokenu prosi o `organization:*` (zakres wbudowany `organization`): obiekt po aliasie z rolami z grup organizacji, np. `{"acme": {"resource_access": {"di-release": {"roles": ["editor"]}}, "groups": […]}}` (Keycloak 26.7.5, [plan](docs/plan-role-per-organizacja.md)) | tak samo; agent prosi o `organization:*` w `client_credentials` |
 | `resource_access.<aplikacja>.roles` | role w danej aplikacji; w tokenie dostępu i w ID tokenie (dla aplikacji, które czytają role z ID tokenu, np. DI Release Control) | role nadane agentowi |
 | `kind`, `owner` | brak | `agent` i `sub` właściciela |
 | `email` | tylko dla aplikacji z `email: true` (DI3) | nigdy (szablon go pomija) |
