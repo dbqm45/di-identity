@@ -22,6 +22,8 @@ export interface SuiteClient {
   name: string;
   roles: string[];
   email: boolean;
+  /** One line on what the application does, for the admin console's Applications page; not sent to Keycloak. */
+  description?: string;
 }
 
 /** A public client of one product (no secret): its token is for `audience` only and carries only that client's roles. */
@@ -29,6 +31,8 @@ export interface SuitePublicClient {
   clientId: string;
   name: string;
   audience: string;
+  /** One line for the admin console's Applications page; not sent to Keycloak. */
+  description?: string;
   redirectUris: string[];
   /** Allows `offline_access` for this client only, with its own offline session limits. */
   offlineSession?: { idleSeconds: number; maxSeconds: number; why?: string };

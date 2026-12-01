@@ -37,7 +37,8 @@ org add-member`, `role grant`, `agent disable-all`), dostaje ekran.
 4. **Poza tym krokiem (AC1b i dalej)**, każde osobno: zaproszenia e-mailem (Keycloak wysyła je przez SMTP, którego
    lokalnie nie ma — do tego czasu „osoba loguje się, admin ją dodaje”); podłączenie własnego dostawcy tożsamości
    klienta (SAML/OIDC); łączenie konta suity z kontem GitHub/Atlassian w aplikacjach; powiązania organizacji w
-   aplikacjach (ShipScope, DI Definition, pdi — zostają w aplikacjach, konsola do nich odsyła; AC2). Rekomendacja: tak.
+   aplikacjach (ShipScope, DI Definition, pdi — zostają w aplikacjach, konsola do nich odsyła; AC2, krok 1:
+   [plan-admin-console-ac2.md](plan-admin-console-ac2.md)). Rekomendacja: tak.
 5. **Uprawnienia konta usługowego `di-identity` w Keycloaku**: dochodzi `manage-users` (członkostwa i role osób) i
    `view-clients`/`manage-clients` (włączanie agentów), nadawane przez `configure` jak dziś `view-users`. Dokładny
    zestaw dla endpointów organizacji w Keycloak 26 — do sprawdzenia testem na prawdziwym Keycloaku przed kodem

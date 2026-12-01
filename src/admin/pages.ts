@@ -1,4 +1,5 @@
-import type { AgentView, OrgProvider, Person } from './directory.ts';
+import type { Application } from './apps.ts';
+import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 
 /**
@@ -14,12 +15,14 @@ header nav a{margin-right:14px;color:#444;text-decoration:none}header nav a.on{c
 main{max-width:1100px;margin:0 auto;padding:16px 24px}table{border-collapse:collapse;width:100%;background:#fff}
 td,th{border-bottom:1px solid #e5e9ef;padding:8px;text-align:left;vertical-align:top}form.inline{display:inline}
 .role{display:inline-block;margin:2px 4px 2px 0;padding:1px 6px;border-radius:4px;background:#eef2ff}
-.muted{color:#5b6573}.error{color:#a3261b}button{cursor:pointer}`;
+.muted{color:#5b6573}.error{color:#a3261b}button{cursor:pointer}
+section.app{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 12px;margin:14px 0}
+section.app h2{margin:12px 0 4px}section.app h3{margin:12px 0 4px;font-size:15px}section.app table{width:auto;min-width:320px}`;
 
 interface PageContext {
   session: AdminSession;
   org: string;
-  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'log';
+  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'log';
 }
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
@@ -33,7 +36,7 @@ export function page(ctx: PageContext, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin Console · ${escape(ctx.org)}</title><style>${STYLE}</style></head><body>
 <header><strong>DI Admin Console</strong><span>${escape(ctx.org)}${orgs}</span>
-<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('log', 'Change log')}</nav>
+<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('log', 'Change log')}</nav>
 <span class="muted">${escape(ctx.session.name)}</span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit">Sign out</button></form></header>
 <main>${body}</main></body></html>`;
@@ -127,6 +130,50 @@ ${domain}
 ${field('metadataUrl', 'Your provider\'s metadata address (https)', provider?.kind === 'saml' ? provider.metadataUrl : '', 'url', 'required')}
 ${domain}
 <button type="submit">Save</button></form>`;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The suite's applications (AC2 step 1, docs/plan-admin-console-ac2.md): one card per product client with its roles,
+ * how many people and agents of the organization hold each, the service connections through DI Identity and a link to
+ * the application's own settings (only an address from configuration). Read only.
+ */
+export function appsBody(org: string, apps: Application[], holders: { roles: Record<string, RoleHolders>; complete: boolean }): string {
+  const none: RoleHolders = { people: [], agents: [] };
+  const cards = apps.map((a) => {
+    const of = (role: string) => holders.roles[`${a.clientId}:${role}`] ?? none;
+    const people = new Set(a.roles.flatMap((r) => of(r).people));
+    const agents = new Set(a.roles.flatMap((r) => of(r).agents));
+    const s = a.settings;
+    const note = (s.kind === 'link' || s.kind === 'unset') && s.note ? ` <span class="muted">${escape(s.note)}</span>` : '';
+    const settings =
+      s.kind === 'link'
+        ? `<a href="${escape(s.url)}" rel="noopener noreferrer">Open settings</a> <span class="muted">${escape(s.url)}</span>${note}`
+        : s.kind === 'unset'
+          ? `<span class="muted">Address not configured (${escape(s.variable)}).</span>${note}`
+          : s.kind === 'none'
+            ? `<span class="muted">${escape(s.note)}</span>`
+            : '<span class="muted">This console.</span>';
+    const rows = a.roles.map((r) => `<tr><td><span class="role">${escape(r)}</span></td><td>${of(r).people.length}</td><td>${of(r).agents.length}</td></tr>`).join('');
+    const via = a.alsoVia.length
+      ? `<h3>Also signs in through</h3><ul>${a.alsoVia.map((p) => `<li>${escape(p.name)} <span class="muted">${escape(p.clientId)}</span>${p.description ? ` — ${escape(p.description)}` : ''}</li>`).join('')}</ul>`
+      : '';
+    const connections = [
+      ...a.reads.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
+      ...a.readBy.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
+    ];
+    return `<section class="app" data-app="${escape(a.clientId)}"><h2>${escape(a.name)} <span class="muted">${escape(a.clientId)}</span></h2>
+${a.description ? `<p>${escape(a.description)}</p>` : ''}<p>${settings}</p>
+<table><thead><tr><th>Role</th><th>People</th><th>Agents</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="muted">${count(people.size, 'person', 'people')} and ${count(agents.size, 'agent', 'agents')} of ${escape(org)} have a role here.</p>${via}
+<h3>Connections through DI Identity</h3>${connections.length ? `<ul>${connections.join('')}</ul>` : '<p class="muted">None.</p>'}</section>`;
+  });
+  const partial = holders.complete ? '' : '<p class="error">Some roles have more holders in the suite than the console reads; their counts may be too low.</p>';
+  return `<h1>Applications</h1>
+<p>The suite's applications that sign people in through DI Identity, the roles people and agents of ${escape(org)} hold in each, and the connections between applications that go through DI Identity. People get roles on the <a href="/admin/o/${escape(org)}/people">People</a> page.</p>
+<p class="muted">Signing secrets, tokens and the state of each application's connections (GitHub, Jira, Slack, pdi and others) are managed in the application itself: open its settings.</p>
+${partial}${cards.join('\n') || '<p class="muted">No applications.</p>'}`;
 }
 
 /** What the invited person sees after joining. */

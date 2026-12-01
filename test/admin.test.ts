@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
-import { DirectoryError, type Directory, type Person, type AgentView } from '../src/admin/directory.ts';
+import { DirectoryError, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
+import { suiteApplications, type Application } from '../src/admin/apps.ts';
+import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
 import { buildApp } from '../src/app.ts';
 import { createVerifier } from '../src/auth/oidc.ts';
@@ -63,6 +65,8 @@ function fakeDirectory() {
     ['acme', [{ clientId: 'agent-tomasz-acme', owner: ADMIN_SUB, reviewBy: '2027-02-20', enabled: true }]],
     ['globex', [{ clientId: 'agent-x-globex', owner: 'p-gx', reviewBy: '2027-02-20', enabled: true }]],
   ]);
+  // Product roles of the agents' service accounts (never admin, DI4).
+  const agentRoles = new Map<string, string[]>([['agent-tomasz-acme', ['di-release:viewer', 'di-decision:viewer']], ['agent-x-globex', ['di-release:viewer']]]);
   const all = () => [...people.values()].flat();
   const domains = new Map([['acme', ['acme.test']], ['globex', ['globex.test']]]);
   const providers = new Map<string, { alias: string; kind: 'oidc' | 'saml'; issuer: string; clientId: string; metadataUrl: string; domain: string; secret: string }>();
@@ -87,6 +91,13 @@ function fakeDirectory() {
     async grant(id, role) { const p = all().find((x) => x.id === id)!; if (!p.roles.includes(role)) p.roles.push(role); },
     async revoke(id, role) { const p = all().find((x) => x.id === id)!; p.roles = p.roles.filter((r) => r !== role); },
     async agents(org) { return structuredClone(agents.get(org) ?? []); },
+    async roleHolders(org) {
+      const roles: Record<string, RoleHolders> = {};
+      const at = (role: string) => (roles[role] ??= { people: [], agents: [] });
+      for (const p of people.get(org) ?? []) for (const r of p.roles) at(r).people.push(p.id);
+      for (const a of agents.get(org) ?? []) for (const r of agentRoles.get(a.clientId) ?? []) at(r).agents.push(a.clientId);
+      return { roles, complete: true };
+    },
     async domains(org) { return domains.get(org) ?? []; },
     async provider(org) {
       const p = providers.get(org);
@@ -113,7 +124,7 @@ function fakeDirectory() {
   return { directory, people, agents, providers };
 }
 
-function setup(options: { now?: () => number } = {}) {
+function setup(options: { now?: () => number; applications?: Application[] } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -124,7 +135,7 @@ function setup(options: { now?: () => number } = {}) {
   adminRoutes(app, {
     issuer: ISSUER, clientId: 'di-admin', clientSecret: 'dummy-admin-secret', publicUrl: PUBLIC,
     verifier: createVerifier({ issuer: ISSUER, audience: 'di-admin', fetchJwks: async () => JWKS }),
-    store, directory: dir.directory, products: PRODUCTS, fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
+    store, directory: dir.directory, products: PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
   });
   return { app, issuer, store, ...dir };
 }
@@ -473,4 +484,101 @@ test('AC-17: removing the provider is logged; another organization is not there;
   assert.equal((await post(app, '/admin/o/acme/sign-in/remove', session!, { csrf })).statusCode, 303);
   assert.equal(providers.size, 0);
   assert.ok(store.events.some((e) => e.kind === 'provider_removed'));
+});
+
+// --- AC2 step 1: the suite's applications (docs/plan-admin-console-ac2.md) ---
+
+test("AC-30: the Applications page is for an admin of the organization only; another organization's answers 404", async () => {
+  const { app, issuer } = setup();
+  const anonymous = await app.inject({ url: '/admin/o/acme/apps' });
+  assert.equal(anonymous.statusCode, 302);
+  assert.equal(anonymous.headers.location, '/admin/login');
+  const { session } = await signIn(app, issuer);
+  assert.equal((await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).statusCode, 200);
+  assert.equal((await app.inject({ url: '/admin/o/globex/apps', headers: { cookie: session } })).statusCode, 404);
+  // A member without di-admin:admin, and an agent even with that role, get no session at all.
+  issuer.state.next = adminToken(['viewer']);
+  assert.equal((await signIn(app, issuer)).back.statusCode, 403);
+  issuer.state.next = token({ aud: ['di-admin'], azp: 'agent-x-acme', sub: 'agent-sub', kind: 'agent', owner: ADMIN_SUB, organization: ['acme'], resource_access: { 'di-admin': { roles: ['admin'] } } });
+  const agent = await signIn(app, issuer);
+  assert.equal(agent.back.statusCode, 403);
+  assert.equal(agent.session, undefined);
+});
+
+test('AC-31: one card per product of suite.json (not DI Identity) with role counts of this organization only; nothing is written', async () => {
+  const { app, issuer, store } = setup();
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps" class="on">Applications<\/a>/);
+  assert.match(String(res.headers['content-security-policy']), /default-src 'none'/);
+  assert.doesNotMatch(res.body, /<script/i);
+  const cards = [...res.body.matchAll(/<section class="app" data-app="([^"]+)">/g)].map((m) => m[1]);
+  assert.deepEqual(cards, loadSuite().clients.map((c) => c.clientId).filter((c) => c !== 'di-identity'));
+  assert.doesNotMatch(res.body, /data-app="di-identity"/);
+  const card = (id: string) => new RegExp(`data-app="${id}">([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
+  const release = card('di-release');
+  assert.match(release, /<h2>DI Release <span class="muted">di-release<\/span><\/h2>/);
+  assert.match(release, /ShipScope: deployments/);
+  // Ola (acme) is an editor; the agent of acme is a viewer; globex's person and agent are not counted.
+  assert.match(release, /<span class="role">viewer<\/span><\/td><td>0<\/td><td>1<\/td>/);
+  assert.match(release, /<span class="role">editor<\/span><\/td><td>1<\/td><td>0<\/td>/);
+  assert.match(release, /1 person and 1 agent of acme have a role here\./);
+  assert.match(card('di-admin'), /<span class="role">admin<\/span><\/td><td>1<\/td><td>0<\/td>/);
+  assert.match(card('di-admin'), /This console\./);
+  assert.match(card('sprintdeck'), /0 people and 0 agents of acme have a role here\./);
+  // Read only: the only form is signing out, and nothing goes to the change log.
+  assert.deepEqual([...res.body.matchAll(/<form[^>]*action="([^"]+)"/g)].map((m) => m[1]), ['/admin/logout']);
+  assert.deepEqual(store.events, []);
+  assert.match(res.body, /Signing secrets, tokens and the state of each application's connections .* are managed in the application itself/);
+});
+
+test('AC-32: service connections through DI Identity and the public clients show in plain words', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const body = (await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body;
+  const card = (id: string) => new RegExp(`data-app="${id}">([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
+  assert.match(card('di-channels'), /<li>DI Channels can read from DI Identity \(role <code>people-reader<\/code>\): DI Channels finds the suite person behind a Slack user by e-mail\.<\/li>/);
+  assert.match(card('di-release'), /<h3>Connections through DI Identity<\/h3><p class="muted">None\.<\/p>/);
+  assert.match(card('di-decision'), /<h3>Also signs in through<\/h3><ul><li>DI Decision MCP <span class="muted">di-decision-mcp<\/span> — Lets Claude Code use DI Decision/);
+  assert.doesNotMatch(body, /data-app="di-decision-mcp"/, 'a public client is not a product of its own');
+});
+
+test('AC-33: "Open settings" links only to https addresses (http on localhost) from configuration, never from the request', async () => {
+  const applications = suiteApplications(loadSuite(), {
+    APP_URL_DI_RELEASE: 'https://shipscope.example.com/',
+    APP_URL_DI_RELEASE_CONTROL: 'http://flags.example.com',
+    APP_URL_DI_DEFINITION: 'http://localhost:4317',
+    APP_URL_DI_DECISION: 'https://pdi.example.com',
+    APP_URL_SPRINTDECK: 'javascript:alert(1)',
+  });
+  const { app, issuer } = setup({ applications });
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/apps?url=https://evil.example', headers: { cookie: session, host: 'evil.example', 'x-forwarded-host': 'evil.example' } });
+  assert.doesNotMatch(res.body, /evil/);
+  const card = (id: string) => new RegExp(`data-app="${id}">([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
+  assert.match(card('di-release'), /<a href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer">Open settings<\/a>/);
+  assert.match(card('di-release'), /open the workspace, then Settings/);
+  assert.match(card('di-definition'), /<a href="http:\/\/localhost:4317\/#\/settings"/);
+  assert.match(card('di-release-control'), /Address not configured \(APP_URL_DI_RELEASE_CONTROL\)\./);
+  assert.match(card('sprintdeck'), /Address not configured \(APP_URL_SPRINTDECK\)\./);
+  assert.doesNotMatch(res.body, /javascript:/);
+  assert.match(card('di-decision'), /runs only on each person&#39;s own computer/);
+  assert.doesNotMatch(card('di-decision'), /<a /, 'pdi has no settings address to link to');
+  assert.match(card('di-channels'), /no settings page/);
+  assert.equal([...res.body.matchAll(/>Open settings</g)].length, 2);
+});
+
+test('AC-34: names, descriptions and connections from the file are escaped', async () => {
+  const hostile = '<img src=x onerror=alert(1)>"\'&';
+  const applications: Application[] = [{
+    clientId: 'x-app', name: hostile, description: hostile, roles: ['viewer'], alsoVia: [{ clientId: 'x-mcp', name: hostile, description: hostile }],
+    settings: { kind: 'link', url: 'https://x.example/"><script>', note: hostile },
+    reads: [{ client: 'x-app', clientName: hostile, target: 'di-identity', targetName: 'DI Identity', role: 'people-reader', why: hostile }], readBy: [],
+  }];
+  const { app, issuer } = setup({ applications });
+  const { session } = await signIn(app, issuer);
+  const body = (await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body;
+  assert.doesNotMatch(body, /<img|<script|"><script/);
+  assert.match(body, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
 });

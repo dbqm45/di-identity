@@ -67,7 +67,8 @@ Usługa czyta użytkowników kontem usługowym klienta `di-identity`; role w `re
 
 `/admin` — ekran administratora organizacji klienta ([plan](docs/plan-admin-console.md)): ludzie organizacji z rolami
 w produktach (dodanie po e-mailu osoby, która raz się zalogowała; usunięcie; nadanie i odebranie roli), agenci
-organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6) i dziennik zmian (`admin_events`, kto i co zmienił).
+organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikacje suity (AC2, niżej) i dziennik zmian
+(`admin_events`, kto i co zmienił).
 Logowanie przez suitę klientem `di-admin` (kod z PKCE); wchodzi osoba z rolą `di-admin:admin` i widzi tylko
 organizacje ze swojego tokenu; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
 Sesje w Postgresie (`admin_sessions`, tylko skrót ciasteczka, 12 h); każda zmiana wymaga tokenu formularza i nagłówka
@@ -94,6 +95,25 @@ Agent zaproszenia nie przyjmie. W dzienniku są `invitation_created`, `invitatio
 (z osobą, która przyjęła). Uwaga przy wdrożeniu: `Caddyfile` blokuje z zewnątrz całe `/admin`, które jest też
 ścieżką konsoli Keycloak. Konsola i linki zaproszeń działają więc lokalnie albo przez tunel, dopóki hosting nie
 dostanie dla nich osobnej domeny.
+
+### Aplikacje suity (AC2, krok 1)
+
+Strona **Applications** (`/admin/o/<organizacja>/apps`, [plan](docs/plan-admin-console-ac2.md)), tylko do odczytu, z
+tym samym dostępem co pozostałe strony konsoli. Jedna karta na klienta produktu z `keycloak/suite.json` (bez
+`di-identity`):
+- nazwa i jednozdaniowy opis (pole `description` w `suite.json`, którego `configure` nie wysyła do Keycloak);
+- role klienta, a przy każdej liczba osób i agentów tej organizacji, które ją mają. Konsola czyta to po roli, a nie po
+  osobie (`roleHolders()` w `src/admin/directory.ts`), do 5000 posiadaczy roli w całym realmie;
+- klienci publiczni tej aplikacji, np. `di-decision-mcp` przy DI Decision;
+- połączenia przez DI Identity z `serviceRoles`, np. „DI Channels can read from DI Identity (role people-reader)”;
+- link „Open settings” do ustawień aplikacji.
+
+Adres linku pochodzi tylko z konfiguracji: `APP_URL_<CLIENT_ID>` (np. `APP_URL_DI_RELEASE`, nazwy jak przy
+`REDIRECT_…`) plus stała ścieżka ustawień danej aplikacji. Linkiem zostaje tylko adres https, a http tylko na
+localhost. Inny adres albo jego brak daje napis „Address not configured”. DI Decision nie ma linku, bo konsola pdi
+działa tylko lokalnie (DA4). DI Channels też nie, bo ustawia się go w Slacku. Konsola nie trzyma sekretów ani stanu
+połączeń innych aplikacji: sekrety podpisu, tokeny i stan połączeń zostają w każdej aplikacji, a strona do nich
+odsyła. Nic z tej strony nie trafia do dziennika zmian.
 
 ### Strona logowania bez hasła (DI1)
 

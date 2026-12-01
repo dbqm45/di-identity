@@ -8,6 +8,7 @@
     {
       "clientId": "di-decision",
       "name": "DI Decision",
+      "description": "The decision layer (pdi): problem reports, triage, decision records, the gate inbox and the flow of changes.",
       "roles": [
         "viewer",
         "editor",
@@ -18,6 +19,7 @@
     {
       "clientId": "di-definition",
       "name": "DI Definition",
+      "description": "Checks that Jira, Confluence and Figma say the same about what is being built, and whether a story is ready.",
       "roles": [
         "viewer",
         "editor",
@@ -28,6 +30,7 @@
     {
       "clientId": "di-release",
       "name": "DI Release",
+      "description": "ShipScope: deployments, feature flags and Jira status per environment, up to the release on PROD.",
       "roles": [
         "viewer",
         "editor",
@@ -38,6 +41,7 @@
     {
       "clientId": "di-release-control",
       "name": "DI Release Control",
+      "description": "ShipScope Flags: feature flag state per environment, promotion order and dependencies between flags.",
       "roles": [
         "viewer",
         "editor",
@@ -48,6 +52,7 @@
     {
       "clientId": "sprintdeck",
       "name": "Sprintdeck",
+      "description": "Planning poker with a consensus engine for estimating stories together.",
       "roles": [
         "member"
       ],
@@ -56,6 +61,7 @@
     {
       "clientId": "di-channels",
       "name": "DI Channels",
+      "description": "The suite in Slack: adds questions to stories in DI Definition from a message or a command.",
       "roles": [
         "viewer",
         "admin"
@@ -65,6 +71,7 @@
     {
       "clientId": "di-admin",
       "name": "DI Admin Console",
+      "description": "This console: people, product roles, invitations, sign-in and agents of your organization.",
       "roles": [
         "admin"
       ],
@@ -73,6 +80,7 @@
     {
       "clientId": "di-identity",
       "name": "DI Identity",
+      "description": "The suite identity service: sign-in, organizations, people, product roles and agents.",
       "roles": [
         "admin",
         "people-reader"
@@ -84,6 +92,7 @@
     {
       "clientId": "di-decision-mcp",
       "name": "DI Decision MCP",
+      "description": "Lets Claude Code use DI Decision on a person's own computer; its tokens carry only DI Decision's roles.",
       "audience": "di-decision",
       "redirectUris": [
         "http://localhost:33418/callback",

@@ -26,6 +26,12 @@ export interface AgentView {
   enabled: boolean;
 }
 
+/** Members of the organization holding one product role directly: ids of people and of agents. */
+export interface RoleHolders {
+  people: string[];
+  agents: string[];
+}
+
 /** A refusal with a message for the admin (409 in the console). */
 export class DirectoryError extends Error {}
 
@@ -40,6 +46,11 @@ export interface Directory {
   grant(id: string, role: string): Promise<void>;
   revoke(id: string, role: string): Promise<void>;
   agents(organization: string): Promise<AgentView[]>;
+  /**
+   * Who of the organization holds each product role (`<client>:<role>`), read per role rather than per person.
+   * `complete` is false when a role has more holders in the whole realm than the console reads (ROLE_HOLDERS_MAX).
+   */
+  roleHolders(organization: string): Promise<{ roles: Record<string, RoleHolders>; complete: boolean }>;
   setAgent(clientId: string, enabled: boolean): Promise<void>;
   /** The organization's domains (set when it was created). */
   domains(organization: string): Promise<string[]>;
@@ -59,6 +70,10 @@ interface Member {
   firstName?: string;
   lastName?: string;
 }
+
+/** Holders of one role read per page of the realm's users in that role, at most this many (then `complete` is false). */
+export const ROLE_HOLDERS_PAGE = 500;
+export const ROLE_HOLDERS_MAX = 5000;
 
 const nameOf = (m: Member) => [m.firstName, m.lastName].filter(Boolean).join(' ') || m.username || m.id;
 
@@ -119,6 +134,39 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
     },
     async agents(organization) {
       return listAgents(admin, realm, organization);
+    },
+    async roleHolders(organization) {
+      const org = await organizationByAlias(admin, realm, organization);
+      const members = await admin.call<Member[]>('GET', `${R}/organizations/${org.id}/members?max=1000&briefRepresentation=true`);
+      const people = new Set<string>();
+      const agents = new Set<string>();
+      for (const m of members) {
+        if (m.username?.startsWith('service-account-agent-')) agents.add(m.id);
+        else if (!m.username?.startsWith('service-account-')) people.add(m.id);
+      }
+      let complete = true;
+      const usersInRole = async (clientUuid: string, role: string): Promise<string[]> => {
+        const out: string[] = [];
+        for (let first = 0; first < ROLE_HOLDERS_MAX; first += ROLE_HOLDERS_PAGE) {
+          const page = await admin.call<Member[]>('GET', `${R}/clients/${clientUuid}/roles/${encodeURIComponent(role)}/users?briefRepresentation=true&first=${first}&max=${ROLE_HOLDERS_PAGE}`);
+          out.push(...page.map((u) => u.id));
+          if (page.length < ROLE_HOLDERS_PAGE) return out;
+        }
+        complete = false;
+        return out;
+      };
+      const entries = await Promise.all(
+        Object.entries(products).map(async ([clientId, roles]) => {
+          const client = (await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=${encodeURIComponent(clientId)}`))[0];
+          return Promise.all(
+            roles.map(async (role): Promise<[string, RoleHolders]> => {
+              const ids = client ? await usersInRole(client.id, role) : [];
+              return [`${clientId}:${role}`, { people: ids.filter((id) => people.has(id)), agents: ids.filter((id) => agents.has(id)) }];
+            }),
+          );
+        }),
+      );
+      return { roles: Object.fromEntries(entries.flat()), complete };
     },
     async setAgent(clientId, enabled) {
       await setAgentEnabled(admin, realm, clientId, enabled);
