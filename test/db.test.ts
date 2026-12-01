@@ -12,9 +12,9 @@ const url = process.env.TEST_DATABASE_URL;
 test('migrations apply once and the event store deduplicates by id', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
   const pool = createPool({ databaseUrl: url!, databaseSsl: false });
   try {
-    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, schema_migrations');
+    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, schema_migrations');
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql']);
+    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql']);
     const store = postgresEventStore(pool);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), true);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), false);
@@ -49,6 +49,15 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
     assert.equal(await admin.useInvitation('00000000-0000-4000-8000-000000000003', 'p-2', at), false, 'not after expiry');
     assert.equal((await admin.invitations('acme')).length, 3);
     assert.deepEqual(await admin.invitations('globex'), []);
+    // Applications turned off per organization (docs/plan-admin-console-packages.md).
+    assert.deepEqual(await admin.appsOff('acme'), []);
+    await admin.setAppOff('acme', 'di-channels', true, 's-1');
+    await admin.setAppOff('acme', 'di-channels', true, 's-1');
+    await admin.setAppOff('globex', 'sprintdeck', true, 's-2');
+    assert.deepEqual(await admin.appsOff('acme'), ['di-channels']);
+    await admin.setAppOff('acme', 'di-channels', false, 's-1');
+    assert.deepEqual(await admin.appsOff('acme'), []);
+    assert.deepEqual(await admin.appsOff('globex'), ['sprintdeck']);
   } finally {
     await pool.end();
   }
