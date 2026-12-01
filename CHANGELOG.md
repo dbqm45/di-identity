@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.17] - 2026-12-01
+
+### Added
+
+- **admin:** show the connection state each application reports (#22)
+
 ## [0.1.16] - 2026-12-01
 
 ### Added
