@@ -10,6 +10,7 @@ import { keycloakServiceAdmin } from './keycloak/admin.ts';
 import { lookupByEmail, lookupBySub } from './keycloak/people.ts';
 import { peopleRoutes } from './people-api.ts';
 import { adminRoutes } from './admin/routes.ts';
+import { suiteApplications } from './admin/apps.ts';
 import { keycloakDirectory } from './admin/directory.ts';
 import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
@@ -84,6 +85,8 @@ if (keycloakUrl && clientSecret && adminSecret) {
       (url) => fetchSamlMetadata(url, { allowLocal: allowLocalProviders }),
     ),
     products,
+    // The Applications page (AC2 step 1): links to each application's settings only from APP_URL_<CLIENT_ID>.
+    applications: suiteApplications(suite, process.env, config.oidcAudience),
     allowLocalProviders,
   });
   app.log.info(`admin console: ${publicUrl}/admin`);

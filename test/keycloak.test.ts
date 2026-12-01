@@ -12,6 +12,7 @@ import { configure, loadSuite, BROWSER_FLOW, CREATE_ONLY_FLOW } from '../src/key
 import { getOrgProvider, removeOrgProvider, SAML_PROFILE, setOrgProvider, setOrgSamlProvider } from '../src/keycloak/org-provider.ts';
 import { addMember, grantRole, lookupByEmail, lookupBySub, revokeRole } from '../src/keycloak/people.ts';
 import { clientSecrets, secretVariable } from '../src/keycloak/secrets.ts';
+import { keycloakDirectory } from '../src/admin/directory.ts';
 
 // Against a real Keycloak 26 when KEYCLOAK_URL is set (CI starts one; locally: docker run, see README.md).
 const url = process.env.KEYCLOAK_URL;
@@ -235,6 +236,22 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.ok((await listAgents(service, suite.realm, run)).some((a) => a.clientId === agent.clientId));
     await setAgentEnabled(service, suite.realm, agent.clientId, false);
     await setAgentEnabled(service, suite.realm, agent.clientId, true);
+  });
+
+  // AC2 step 1 (docs/plan-admin-console-ac2.md): role counts per organization, read per role (not per person); the
+  // users of a role include agents' service accounts, and holders outside the organization are not counted.
+  await t.test('the Applications page counts the people and agents of the organization in each product role', async () => {
+    const secrets = await clientSecrets(admin, suite);
+    const service = keycloakServiceAdmin({ url: url!, realm: suite.realm, clientId: 'di-identity', clientSecret: secrets.get(secretVariable('di-identity'))! });
+    const products = Object.fromEntries(suite.clients.filter((c) => c.clientId !== 'di-identity').map((c) => [c.clientId, c.roles]));
+    const outsider = await admin.create(`${R}/users`, { username: `outsider-${run}`, enabled: true });
+    await grantRole(admin, { realm: suite.realm, who: outsider, role: 'di-release:editor' });
+    const { roles, complete } = await keycloakDirectory(service, suite.realm, products).roleHolders(run);
+    assert.equal(complete, true);
+    assert.deepEqual(roles['di-release:editor'], { people: [person], agents: [] });
+    assert.deepEqual(roles['di-decision:viewer'], { people: [], agents: [agent.sub] });
+    assert.deepEqual(roles['di-admin:admin'], { people: [], agents: [] });
+    assert.deepEqual(Object.keys(roles).sort(), Object.entries(products).flatMap(([c, rs]) => rs.map((r) => `${c}:${r}`)).sort());
   });
 
   // AC1b.2 (docs/plan-admin-console-ac1b.md): the organization's own OIDC provider, set up with the service account.
