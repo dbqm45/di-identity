@@ -33,7 +33,7 @@ test('application names match suite.json where the application has a client', ()
 
 test('the write exceptions and the tools connected several times come from the catalogue', () => {
   const tools = suiteConnections({});
-  assert.deepEqual(writeExceptions(tools).map((x) => `${x.use.app}:${x.tool.id}`), ['di-decision:github', 'di-channels:slack']);
+  assert.deepEqual(writeExceptions(tools).map((x) => `${x.use.app}:${x.tool.id}`), ['di-decision:github', 'di-agent-factory:github', 'di-channels:slack']);
   assert.deepEqual(connectedSeveralTimes(tools).map((t) => t.id), ['github', 'jira']);
 });
 

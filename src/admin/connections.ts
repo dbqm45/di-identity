@@ -57,7 +57,7 @@ export const TOOLS: Tool[] = [
         app: 'di-decision', appName: 'DI Decision', purpose: 'Runs the agent phases (tf) in GitHub Actions.', how: "A token in pdi's configuration (PDI_GITHUB_TOKEN)",
         access: 'write', writes: 'starts GitHub Actions runs',
       },
-      { app: 'di-agent-factory', appName: 'DI Agent Factory', purpose: "Runs in each repository's CI.", how: "GitHub Actions of each repository", access: 'read' },
+      { app: 'di-agent-factory', appName: 'DI Agent Factory', purpose: "Runs agent phases in each repository's CI.", how: "GitHub Actions of each repository", access: 'write', writes: 'pushes branches and opens pull requests' },
     ],
   },
   {

@@ -639,7 +639,7 @@ test('AC-37: the write exceptions and the tools connected several times are deri
   assert.match(body, /<section class="card" data-summary="several:jira"><h2>Jira connected twice<\/h2>\s*<p>DI Release and DI Definition each hold their own connection: 2 consents to renew and 2 places to revoke\.<\/p>/);
   assert.match(body, /data-summary="several:github"><h2>GitHub connected 3 times<\/h2>/);
   assert.doesNotMatch(body, /data-summary="several:(confluence|figma|openapi|slack|miro)"/);
-  assert.match(body, /<h2>Access: read-only, 2 exceptions<\/h2><ul><li>DI Decision on GitHub: starts GitHub Actions runs\.<\/li><li>DI Channels on Slack: posts messages\.<\/li><\/ul>/);
+  assert.match(body, /<h2>Access: read-only, 3 exceptions<\/h2><ul><li>DI Decision on GitHub: starts GitHub Actions runs\.<\/li><li>DI Agent Factory on GitHub: pushes branches and opens pull requests\.<\/li><li>DI Channels on Slack: posts messages\.<\/li><\/ul>/);
   assert.match(rowOf(body, 'di-channels:slack'), /<strong class="error">Read and write<\/strong>/);
   assert.match(body, /<h2>Not available: Miro<\/h2>/);
   // Another catalogue: one tool, one reading application, nothing connected twice, no exception.
