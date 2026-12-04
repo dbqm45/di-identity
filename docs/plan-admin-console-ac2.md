@@ -1,6 +1,7 @@
 # Admin Console, etap AC2 — aplikacje suity — plan
 
-Stan: 2026-12-01, krok 1 zrobiony (ten PR). Ciąg dalszy [AC1](plan-admin-console.md) (decyzja 4: powiązania
+Stan: 2026-12-04, krok 1 zrobiony (`#19`); stan połączeń, pakiety i role per organizacja zrobione osobnymi
+planami (niżej). Ciąg dalszy [AC1](plan-admin-console.md) (decyzja 4: powiązania
 organizacji zostają w aplikacjach, konsola do nich odsyła) i [AC1b](plan-admin-console-ac1b.md). Źródło zakresu:
 `dbqm45/pdi` `docs/plan-budowy-suity.md` §2b (AC2) i ADR 17 §2.4–2.5.
 
@@ -36,14 +37,21 @@ tylko czyta: bez formularzy poza wylogowaniem i bez wpisów w `admin_events`.
   osoby (DA4). DI Channels też nie, bo ustawia się go w Slacku i we własnej konfiguracji. DI Admin Console: „This
   console”.
 
-## Co zostaje (kolejne kroki AC2, każdy osobno)
+## Zrobione po kroku 1 (osobnymi planami)
 
-- Stan połączeń na żywo z każdej aplikacji, np. „ShipScope połączony z pdi”, „DI Channels: Slack działa”. Wymaga w
-  aplikacjach trasy stanu dla konsoli, wywoływanej kontem usługowym, i decyzji, kto ją wywołuje. Dziś admin otwiera
-  ustawienia aplikacji.
-- Tokeny i sekrety: wydawanie, rotacja, sekret podpisu `X-DI-Signature`. Zostają w aplikacjach albo w konfiguracji
-  wdrożenia (`di-deploy`).
-- Nadawanie ról agentom z konsoli: dziś tylko przy tworzeniu agenta poleceniem.
-- Role per organizacja: dziś realmowe dla osoby (ryzyko z AC1). Liczby na tej stronie liczą członków organizacji,
-  ale ich role obowiązują w każdej ich organizacji.
-- Adresy aplikacji w `di-deploy`, gdy konsola dostanie publiczną domenę.
+- Stan połączeń na żywo z każdej aplikacji: strona Connections, [plan](plan-admin-console-connections.md) (`#21`,
+  `#22`, `#24`). Konsola pyta DI Release, DI Definition, DI Decision i DI Channels podpisanym
+  `GET /api/suite/connections` (kontrakt 0.29.0) i niczego za nie nie przechowuje (DS2).
+- Włączanie i wyłączanie aplikacji organizacji według pakietów: [plan](plan-admin-console-packages.md) (`#23`).
+- Role per organizacja: [plan](plan-role-per-organizacja.md) (`#25`–`#30`). Rola jest w grupie organizacji, więc
+  liczby na stronie Applications liczą tylko role nadane w tej organizacji.
+- Adresy aplikacji w `di-deploy`: `APP_URL_*` i wspólne sekrety `CONNECTIONS_SECRET_*` (`dbqm45/di-deploy#3`, `#5`,
+  `#6`); zostaje wpisać prawdziwe domeny przy uruchomieniu na serwerze.
+
+## Co zostaje
+
+- Nadawanie ról agentom z konsoli: dziś tylko przy tworzeniu agenta poleceniem (`agent create … --role`);
+  strona Agents umie tylko wyłączyć i włączyć agenta.
+- Tokeny i sekrety (wydawanie, rotacja, sekret podpisu `X-DI-Signature`) zostają w aplikacjach albo w konfiguracji
+  wdrożenia (`di-deploy`), zgodnie z DS2; konsola najwyżej do nich odsyła. Nie jest to krok do zrobienia, chyba że
+  właściciel zmieni tę decyzję.
