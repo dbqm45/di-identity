@@ -14,6 +14,9 @@
         "editor",
         "admin"
       ],
+      "serviceOnlyRoles": [
+        "decisions-reader"
+      ],
       "email": false
     },
     {
@@ -142,6 +145,13 @@
         "di-identity:people-reader"
       ],
       "why": "DI Channels finds the suite person behind a Slack user by e-mail"
+    },
+    {
+      "client": "di-definition",
+      "roles": [
+        "di-decision:decisions-reader"
+      ],
+      "why": "DI Definition keeps a read-only copy of the suite decision index from pdi's read API (DA4)"
     }
   ],
   "identityServiceAccount": {

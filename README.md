@@ -63,6 +63,11 @@ przez pdi. Tylko dla tokenu konta usługowego aplikacji z listy
 Usługa czyta użytkowników kontem usługowym klienta `di-identity`; role w `realm-management` nadaje `configure`
 (`serviceRoles` i `identityServiceAccount` w `keycloak/suite.json`). Włącza je `DI_IDENTITY_CLIENT_SECRET`.
 
+Role tylko dla kont usługowych innych aplikacji (`serviceOnlyRoles` przy kliencie) `configure` tworzy razem z klientem,
+ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś jedna:
+`di-decision:decisions-reader` dla konta usługowego DI Definition. Służy do kopii indeksu decyzji suity z API pdi
+(`GET /api/v1/decisions/changes`, DA4).
+
 ## Admin Console (AC1)
 
 `/admin` — ekran administratora organizacji klienta ([plan](docs/plan-admin-console.md)): ludzie organizacji z rolami
