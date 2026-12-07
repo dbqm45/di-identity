@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.27] - 2026-12-07
+
+### Added
+
+- **keycloak:** let DI Definition read pdi decisions as a service (#36)
+
 ## [0.1.26] - 2026-12-07
 
 ### Added
