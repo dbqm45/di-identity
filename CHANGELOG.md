@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.26] - 2026-12-07
+
+### Added
+
+- **keycloak:** add DI Quality and its device-code CLI client (#35)
+
 ## [0.1.25] - 2026-12-07
 
 ### Added
