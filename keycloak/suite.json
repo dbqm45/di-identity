@@ -127,6 +127,20 @@
       "redirectUris": [],
       "deviceGrant": true,
       "why": "The qa command of DI Quality (dbqm45/qa-platform) has no server and no browser of its own: `qa login` uses the device authorization grant (RFC 8628) with PKCE S256 like every public client, so it also works over SSH. The person's sub and name go into tests.completed as started_by (contract 0.35.0). No offline_access: a sign-in lasts as long as the realm's SSO session, then `qa login` again."
+    },
+    {
+      "clientId": "di-agent-factory-cli",
+      "name": "DI Agent Factory CLI",
+      "description": "Signs a person in to the tf command on their own computer with a code typed in the browser; its tokens carry only DI Decision's roles.",
+      "audience": "di-decision",
+      "redirectUris": [],
+      "deviceGrant": true,
+      "offlineSession": {
+        "idleSeconds": 86400,
+        "maxSeconds": 1209600,
+        "why": "tf reads pdi at the start of every agent session (the inbox and the suite decision copy, DA4); owner's decision 2026-12-07 (S4, variant A): the same limits as di-decision-mcp, ending after 24 h without use and after 14 days at most."
+      },
+      "why": "`tf login` of DI Agent Factory (dbqm45/tf, S4): the device authorization grant (RFC 8628) with PKCE S256, so it works over SSH and needs no local web server. The token is for DI Decision only (pdi's read API and MCP); pdi accepts a person's token from this client as from di-decision-mcp. No secret, no email (DI3)."
     }
   ],
   "identityProviders": [

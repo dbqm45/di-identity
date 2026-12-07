@@ -291,6 +291,47 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-quality:editor' });
   });
 
+  // `tf login` of DI Agent Factory (dbqm45/tf, S4): a device code like qa login, but for DI Decision (pdi's read API)
+  // and with a short offline session (owner's decision 2026-12-07: as di-decision-mcp).
+  await t.test('the DI Agent Factory CLI signs in with a device code, for DI Decision only, with a short offline session', async () => {
+    const [c] = await admin.call<(Record<string, unknown> & { id: string })[]>('GET', `${R}/clients?clientId=di-agent-factory-cli`);
+    assert.ok(c, 'client di-agent-factory-cli exists');
+    assert.equal(c.publicClient, true);
+    assert.equal(c.standardFlowEnabled, false, 'no redirect addresses, so no browser redirect flow');
+    assert.equal(c.directAccessGrantsEnabled, false);
+    assert.equal(c.serviceAccountsEnabled, false);
+    assert.equal(c.fullScopeAllowed, false);
+    const attributes = c.attributes as Record<string, string>;
+    assert.equal(attributes['oauth2.device.authorization.grant.enabled'], 'true');
+    assert.equal(attributes['client.offline.session.idle.timeout'], '86400');
+    assert.equal(attributes['client.offline.session.max.lifespan'], '1209600');
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const started = await fetch(`${issuer}/protocol/openid-connect/auth/device`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        client_id: 'di-agent-factory-cli', scope: 'openid organization:* offline_access', code_challenge: challenge, code_challenge_method: 'S256',
+      }),
+    }).then(async (r) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> }));
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const early = await tokenRequest({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: 'di-agent-factory-cli', device_code: String(started.body.device_code), code_verifier: verifier });
+    assert.equal(early.body.error, 'authorization_pending');
+    const scopes = (await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/default-client-scopes`)).map((s) => s.name);
+    assert.ok(!scopes.includes('email'));
+    const optional = await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/optional-client-scopes`);
+    assert.deepEqual(optional.map((s) => s.name).sort(), ['offline_access', 'organization']);
+
+    await grantRole(admin, { realm: suite.realm, who: person, role: 'di-decision:editor' });
+    const claims = await admin.call<Record<string, unknown>>(
+      'GET', `${R}/clients/${c.id}/evaluate-scopes/generate-example-access-token?userId=${person}&scope=openid`,
+    );
+    assert.equal(claims.azp, 'di-agent-factory-cli');
+    assert.deepEqual([claims.aud].flat(), ['di-decision']);
+    assert.deepEqual(claims.resource_access, { 'di-decision': { roles: ['editor'] } });
+    assert.equal(claims.email, undefined);
+    await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-decision:editor' });
+  });
+
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = `k-${run}`;
   const publicJwk = { ...(publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid };
