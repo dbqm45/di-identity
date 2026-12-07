@@ -34,6 +34,12 @@ export interface SuitePublicClient {
   /** One line for the admin console's Applications page; not sent to Keycloak. */
   description?: string;
   redirectUris: string[];
+  /**
+   * OAuth 2.0 Device Authorization Grant (RFC 8628) for a command-line tool: the person opens the address it prints,
+   * types the code and signs in in any browser (DI1: through their provider, no password). A client with it and no
+   * `redirectUris` has no browser redirect flow at all.
+   */
+  deviceGrant?: boolean;
   /** Allows `offline_access` for this client only, with its own offline session limits. */
   offlineSession?: { idleSeconds: number; maxSeconds: number; why?: string };
   why?: string;
@@ -271,7 +277,7 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
       enabled: true,
       protocol: 'openid-connect',
       publicClient: true,
-      standardFlowEnabled: true,
+      standardFlowEnabled: redirects.length > 0,
       implicitFlowEnabled: false,
       directAccessGrantsEnabled: false,
       serviceAccountsEnabled: false,
@@ -281,6 +287,7 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
       attributes: {
         'pkce.code.challenge.method': 'S256',
         'post.logout.redirect.uris': '',
+        'oauth2.device.authorization.grant.enabled': String(c.deviceGrant === true),
         ...(c.offlineSession
           ? {
               'client.offline.session.idle.timeout': String(c.offlineSession.idleSeconds),
@@ -327,7 +334,8 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
       if (!haveOptional.some((s) => s.name === name)) await admin.call('PUT', `${R}/clients/${id}/optional-client-scopes/${sid}`);
     }
     const offline = c.offlineSession ? `offline_access for ${c.offlineSession.idleSeconds / 3600} h idle, ${c.offlineSession.maxSeconds / 86400} days at most` : 'no offline_access';
-    log(`public client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.audience}, PKCE, no email, ${offline})`);
+    const flow = c.deviceGrant ? (redirects.length ? 'PKCE and device code' : 'device code') : 'PKCE';
+    log(`public client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.audience}, ${flow}, no email, ${offline})`);
   }
 
   // Identity providers (Google first, DI2); skipped until the client id and secret are set.

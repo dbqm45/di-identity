@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { test } from 'node:test';
 import { createVerifier, discoveryJwks, rolesIn } from '../src/auth/oidc.ts';
 import { buildApp } from '../src/app.ts';
@@ -246,6 +246,49 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.equal(claims.organization, undefined);
     assert.equal(claims.email, undefined);
     await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-decision:viewer' });
+  });
+
+  // `qa login` of DI Quality (dbqm45/qa-platform): a device code typed in the browser (RFC 8628), no redirect flow.
+  await t.test('the DI Quality CLI signs in with a device code, and its token is only for DI Quality, without email', async () => {
+    const [c] = await admin.call<(Record<string, unknown> & { id: string })[]>('GET', `${R}/clients?clientId=di-quality-cli`);
+    assert.ok(c, 'client di-quality-cli exists');
+    assert.equal(c.publicClient, true);
+    assert.equal(c.standardFlowEnabled, false, 'no redirect addresses, so no browser redirect flow');
+    assert.equal(c.directAccessGrantsEnabled, false);
+    assert.equal(c.serviceAccountsEnabled, false);
+    assert.equal(c.fullScopeAllowed, false);
+    assert.equal((c.attributes as Record<string, string>)['oauth2.device.authorization.grant.enabled'], 'true');
+    // Public clients always use PKCE (S256), the device grant included: qa sends a challenge with the request and the
+    // verifier with every poll.
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const device = (clientId: string) =>
+      fetch(`${issuer}/protocol/openid-connect/auth/device`, {
+        method: 'POST',
+        body: new URLSearchParams({ client_id: clientId, scope: 'openid organization:*', code_challenge: challenge, code_challenge_method: 'S256' }),
+      })
+        .then(async (r) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> }));
+    const started = await device('di-quality-cli');
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    assert.ok(started.body.device_code && started.body.user_code && String(started.body.verification_uri).startsWith(issuer));
+    const early = await tokenRequest({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: 'di-quality-cli', device_code: String(started.body.device_code), code_verifier: verifier });
+    assert.equal(early.body.error, 'authorization_pending');
+    // Other public clients keep their own flow only.
+    assert.equal((await device('di-decision-mcp')).status, 400);
+    const scopes = (await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/default-client-scopes`)).map((s) => s.name);
+    assert.ok(!scopes.includes('email'));
+    const optional = await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/optional-client-scopes`);
+    assert.deepEqual(optional.map((s) => s.name), ['organization'], 'no offline_access');
+
+    await grantRole(admin, { realm: suite.realm, who: person, role: 'di-quality:editor' });
+    const claims = await admin.call<Record<string, unknown>>(
+      'GET', `${R}/clients/${c.id}/evaluate-scopes/generate-example-access-token?userId=${person}&scope=openid`,
+    );
+    assert.equal(claims.azp, 'di-quality-cli');
+    assert.deepEqual([claims.aud].flat(), ['di-quality']);
+    assert.deepEqual(claims.resource_access, { 'di-quality': { roles: ['editor'] } });
+    assert.equal(claims.email, undefined);
+    await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-quality:editor' });
   });
 
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
