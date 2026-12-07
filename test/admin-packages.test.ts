@@ -39,5 +39,5 @@ test('roles of an application that is off; packages split into on, off and outsi
   assert.equal(roleOfOffApp('di-decision:viewer', new Set(['di-decision'])), false);
   const view = packagesIn(new Set(['di-release', 'di-decision']), new Set(ALL));
   assert.deepEqual(view.find((v) => v.pkg.name === 'Release'), { pkg: PACKAGES[0], on: ['di-release'], off: ['di-release-control'], outside: [] });
-  assert.deepEqual(view.find((v) => v.pkg.name === 'Quality gate')?.outside, ['di-quality']);
+  assert.deepEqual(view.find((v) => v.pkg.name === 'Quality gate')?.outside, [], 'DI Quality is a client since di-quality-cli (qa login)');
 });

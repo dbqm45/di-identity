@@ -28,7 +28,7 @@ export const REQUIREMENTS: Requirement[] = [
 
 /**
  * The packages as offered (docs/pakiety-suity.md). Some members are not clients of DI Identity (yet): DI Agent Factory
- * runs in each repository's CI, DI Quality signs in on its own, DI Team and DI Assistant are planned. The console cannot
+ * runs in each repository's CI, DI Team and DI Assistant are planned. The console cannot
  * turn those on or off and shows them as such (`OUTSIDE`).
  */
 export const PACKAGES: SuitePackage[] = [
@@ -41,7 +41,6 @@ export const PACKAGES: SuitePackage[] = [
 /** Package members that are not clients of DI Identity, with a note on why the console cannot turn them on or off. */
 export const OUTSIDE: Record<string, { name: string; note: string }> = {
   'di-agent-factory': { name: 'DI Agent Factory', note: 'runs in each repository\'s CI' },
-  'di-quality': { name: 'DI Quality', note: 'signs in on its own' },
   'di-team': { name: 'DI Team', note: 'planned' },
 };
 

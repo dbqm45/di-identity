@@ -59,6 +59,17 @@
       "email": false
     },
     {
+      "clientId": "di-quality",
+      "name": "DI Quality",
+      "description": "Runs Gherkin scenarios against an application and sends the result to DI Decision as evidence at a gate.",
+      "roles": [
+        "viewer",
+        "editor",
+        "admin"
+      ],
+      "email": false
+    },
+    {
       "clientId": "di-channels",
       "name": "DI Channels",
       "description": "The suite in Slack: adds questions to stories in DI Definition from a message or a command.",
@@ -104,6 +115,15 @@
         "why": "MCP clients ask for offline_access (SEP-2207) and the sign-in fails without it; owner's decision 2026-11-25: allowed for this client only, ending after 24 h without use and after 14 days at most."
       },
       "why": "Remote MCP server of pdi (dbqm45/pdi docs/plan-mcp-zdalny.md): Claude Code signs in with PKCE on a fixed loopback port (claude mcp add --client-id di-decision-mcp --callback-port 33418). No secret, no email (DI3); the token carries only DI Decision's roles and audience. Registered here instead of dynamic client registration, which would open anonymous registration in the realm."
+    },
+    {
+      "clientId": "di-quality-cli",
+      "name": "DI Quality CLI",
+      "description": "Signs a person in to the qa command on their own computer with a code typed in the browser; its tokens carry only DI Quality's roles.",
+      "audience": "di-quality",
+      "redirectUris": [],
+      "deviceGrant": true,
+      "why": "The qa command of DI Quality (dbqm45/qa-platform) has no server and no browser of its own: `qa login` uses the device authorization grant (RFC 8628), so it also works over SSH. The person's sub and name go into tests.completed as started_by (contract 0.35.0). No offline_access: a sign-in lasts as long as the realm's SSO session, then `qa login` again."
     }
   ],
   "identityProviders": [
