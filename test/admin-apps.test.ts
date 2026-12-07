@@ -35,6 +35,8 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.equal(byId['di-admin']!.settings.kind, 'self');
   assert.deepEqual(byId['di-decision']!.alsoVia.map((p) => p.clientId), ['di-decision-mcp']);
   assert.deepEqual(byId['di-channels']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:people-reader']);
+  assert.deepEqual(byId['di-definition']!.reads.map((c) => `${c.target}:${c.role}`), ['di-decision:decisions-reader']);
+  assert.deepEqual(byId['di-decision']!.roles, ['viewer', 'editor', 'admin'], 'a service-only role is never offered to people');
 });
 
 test('a connection between two products shows on both', () => {

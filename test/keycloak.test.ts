@@ -505,6 +505,12 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const id = await verifier.verify(String(channels.body.access_token));
     assert.equal(id.kind, 'service');
     assert.deepEqual(id.roles, ['people-reader']);
+    // DI Definition reads pdi's decision index with its own service token (role di-decision:decisions-reader, DA4).
+    const definition = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-definition', client_secret: await secretOf('di-definition') });
+    assert.equal(definition.status, 200);
+    const reader = await createVerifier({ issuer, audience: 'di-decision', serviceClients: ['di-definition'], fetchJwks: discoveryJwks(issuer) }).verify(String(definition.body.access_token));
+    assert.equal(reader.kind, 'service');
+    assert.deepEqual(reader.roles, ['decisions-reader']);
     const app = buildApp({ version: 't', verifier, eventsSecret: 'x'.repeat(32), vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
     const emailClients = suite.clients.filter((c) => c.email).map((c) => c.clientId);
     assert.ok(emailClients.includes('di-channels'));

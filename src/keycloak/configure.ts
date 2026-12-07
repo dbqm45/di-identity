@@ -22,6 +22,12 @@ export interface SuiteClient {
   name: string;
   roles: string[];
   email: boolean;
+  /**
+   * Roles only other suite applications' service accounts get (through `serviceRoles`), e.g. di-decision's
+   * `decisions-reader` for DI Definition's copy of the decision index. Created with the client, never offered to
+   * people or agents: the admin console and the role migration see only `roles`.
+   */
+  serviceOnlyRoles?: string[];
   /** One line on what the application does, for the admin console's Applications page; not sent to Keycloak. */
   description?: string;
 }
@@ -225,7 +231,7 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     else await admin.call('POST', `${R}/clients/${id}/protocol-mappers/models`, audience);
 
     const roles = new Set((await admin.call<Named[]>('GET', `${R}/clients/${id}/roles`)).map((r) => r.name));
-    for (const role of c.roles) if (!roles.has(role)) await admin.call('POST', `${R}/clients/${id}/roles`, { name: role });
+    for (const role of [...c.roles, ...(c.serviceOnlyRoles ?? [])]) if (!roles.has(role)) await admin.call('POST', `${R}/clients/${id}/roles`, { name: role });
 
     const want = new Set([...BASE_SCOPES, ...(c.email ? ['email'] : [])]);
     const have = await admin.call<Named[]>('GET', `${R}/clients/${id}/default-client-scopes`);
