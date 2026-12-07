@@ -573,6 +573,7 @@ test('AC-32: service connections through DI Identity and the public clients show
   assert.match(card('di-channels'), /<li>DI Channels can read from DI Identity \(role <code>people-reader<\/code>\): DI Channels finds the suite person behind a Slack user by e-mail\.<\/li>/);
   assert.match(card('di-release'), /<h3>Connections through DI Identity<\/h3><p class="muted">None\.<\/p>/);
   assert.match(card('di-decision'), /<h3>Also signs in through<\/h3><ul><li>DI Decision MCP <span class="muted">di-decision-mcp<\/span> — Lets Claude Code use DI Decision/);
+  assert.match(card('di-decision'), /<li>DI Agent Factory CLI <span class="muted">di-agent-factory-cli<\/span> — Signs a person in to the tf command/);
   assert.doesNotMatch(body, /data-app="di-decision-mcp"/, 'a public client is not a product of its own');
 });
 
