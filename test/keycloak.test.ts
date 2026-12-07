@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { test } from 'node:test';
 import { createVerifier, discoveryJwks, rolesIn } from '../src/auth/oidc.ts';
 import { buildApp } from '../src/app.ts';
@@ -258,13 +258,20 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.equal(c.serviceAccountsEnabled, false);
     assert.equal(c.fullScopeAllowed, false);
     assert.equal((c.attributes as Record<string, string>)['oauth2.device.authorization.grant.enabled'], 'true');
+    // Public clients always use PKCE (S256), the device grant included: qa sends a challenge with the request and the
+    // verifier with every poll.
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
     const device = (clientId: string) =>
-      fetch(`${issuer}/protocol/openid-connect/auth/device`, { method: 'POST', body: new URLSearchParams({ client_id: clientId, scope: 'openid organization:*' }) })
+      fetch(`${issuer}/protocol/openid-connect/auth/device`, {
+        method: 'POST',
+        body: new URLSearchParams({ client_id: clientId, scope: 'openid organization:*', code_challenge: challenge, code_challenge_method: 'S256' }),
+      })
         .then(async (r) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> }));
     const started = await device('di-quality-cli');
     assert.equal(started.status, 200, JSON.stringify(started.body));
     assert.ok(started.body.device_code && started.body.user_code && String(started.body.verification_uri).startsWith(issuer));
-    const early = await tokenRequest({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: 'di-quality-cli', device_code: String(started.body.device_code) });
+    const early = await tokenRequest({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: 'di-quality-cli', device_code: String(started.body.device_code), code_verifier: verifier });
     assert.equal(early.body.error, 'authorization_pending');
     // Other public clients keep their own flow only.
     assert.equal((await device('di-decision-mcp')).status, 400);

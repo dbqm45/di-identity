@@ -123,7 +123,7 @@
       "audience": "di-quality",
       "redirectUris": [],
       "deviceGrant": true,
-      "why": "The qa command of DI Quality (dbqm45/qa-platform) has no server and no browser of its own: `qa login` uses the device authorization grant (RFC 8628), so it also works over SSH. The person's sub and name go into tests.completed as started_by (contract 0.35.0). No offline_access: a sign-in lasts as long as the realm's SSO session, then `qa login` again."
+      "why": "The qa command of DI Quality (dbqm45/qa-platform) has no server and no browser of its own: `qa login` uses the device authorization grant (RFC 8628) with PKCE S256 like every public client, so it also works over SSH. The person's sub and name go into tests.completed as started_by (contract 0.35.0). No offline_access: a sign-in lasts as long as the realm's SSO session, then `qa login` again."
     }
   ],
   "identityProviders": [
