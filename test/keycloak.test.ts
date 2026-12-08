@@ -114,6 +114,16 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
 
   // A person with a password and a public test client exist only in this test: the suite realm has no password login.
   await createOrganization(admin, { realm: suite.realm, alias: run, name: `Test ${run}`, domain: `${run}.test` });
+
+  // Found on the first server (2026-12-08): Keycloak's search matches the name, not the alias, so an organization
+  // `di` named "Delivery Intelligence" was "not found" by add-member, role grant and the console.
+  await t.test('an organization is found by its alias also when the name does not contain it', async () => {
+    const alias = `x${run.replace(/-/g, '')}`.slice(0, 30);
+    const id = await createOrganization(admin, { realm: suite.realm, alias, name: 'Delivery Intelligence' });
+    assert.equal((await organizationByAlias(admin, suite.realm, alias)).id, id);
+    await assert.rejects(organizationByAlias(admin, suite.realm, `${alias}-none`), /does not exist/);
+    await admin.call('DELETE', `${R}/organizations/${id}`);
+  });
   const person = await admin.create(`${R}/users`, {
     username: `ola-${run}`,
     email: `ola@${run}.test`,

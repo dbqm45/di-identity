@@ -42,12 +42,18 @@ interface Named {
 const SLUG = /^[a-z][a-z0-9-]{0,40}$/;
 export const agentClientId = (persona: string, organization: string) => `agent-${persona}-${organization}`;
 
-// `exact=true` would match the name, not the alias (Keycloak 26.4), so the search is filtered by alias here.
+const ORGANIZATIONS_PAGE = 100;
+
+// Keycloak's `search` (exact or not) matches the name and the domains, never the alias (26.4–26.7): an alias that is
+// not part of the name (`di`, "Delivery Intelligence") was not found. So the organizations are read page by page and
+// picked by alias.
 export async function organizationByAlias(admin: Admin, realm: string, alias: string): Promise<Named> {
-  const found = await admin.call<Named[]>('GET', `/${realm}/organizations?search=${encodeURIComponent(alias)}`);
-  const org = found.find((o) => o.alias === alias);
-  if (!org) throw new Error(`organization ${alias} does not exist`);
-  return org;
+  for (let first = 0; ; first += ORGANIZATIONS_PAGE) {
+    const page = await admin.call<Named[]>('GET', `/${realm}/organizations?briefRepresentation=true&first=${first}&max=${ORGANIZATIONS_PAGE}`);
+    const org = page.find((o) => o.alias === alias);
+    if (org) return org;
+    if (page.length < ORGANIZATIONS_PAGE) throw new Error(`organization ${alias} does not exist`);
+  }
 }
 
 export async function createOrganization(admin: Admin, input: { realm: string; name: string; alias: string; domain?: string }): Promise<string> {
