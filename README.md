@@ -158,6 +158,25 @@ konsola nic za nią nie przechowuje. Katalog jest stały, w kodzie (`TOOLS` w `s
   odrzucony, odpowiedź niezgodna), nigdy treść odpowiedzi. Aplikacje bez adresu albo sekretu nie są pytane („State not
   reported yet”). Karta „N connections need attention” liczy błędy i wygasłe zgody.
 - Odpowiedzi są trzymane w pamięci 60 s na organizację (także nieudane), więc odświeżanie strony nie obciąża aplikacji.
+
+### Operating model (AC3)
+
+Strona `/admin/o/<org>/operating-model` (`docs/plan-admin-console-ac3.md`, `src/admin/operating-model.ts`): kto
+decyduje przy każdym typie decyzji DI Decision i kto go zastępuje. Model trzyma pdi; konsola czyta go przy każdym
+otwarciu strony i nie ma kopii.
+
+- Wymaga `APP_URL_DI_DECISION` i `OPERATING_MODEL_SECRET_DI_DECISION` (co najmniej 32 znaki, inny niż
+  `CONNECTIONS_SECRET_DI_DECISION`; ta sama wartość w pdi jako `PDI_SUITE_ADMIN_SECRET`). Bez nich strona mówi, że DI
+  Decision nie jest połączone. Żądania `GET`/`PUT <adres>/api/suite/operating-model?organization=<alias>` z
+  `X-DI-Signature: v1=HMAC-SHA256(sekret, "<timestamp>.<METODA>.<ścieżka z zapytaniem>.<treść>")` (kontrakt 0.36.0,
+  `contract/operating-model.schema.json`); 3 s, bez przekierowań, odpowiedź do 256 KB, sprawdzana ze schematem.
+- Zmienia tylko osoba z `di-decision:admin` w tej organizacji (sprawdzane w katalogu przy każdej zmianie); reszta
+  widzi stronę do odczytu. Do wyboru są osoby z `di-decision:editor` albo `di-decision:admin`.
+- Jeden formularz na regułę: domyślna i reguły typów (dodanie, zmiana, usunięcie). Konsola składa cały nowy model,
+  sprawdza go (zastępca nigdy nie jest decydentem tej samej reguły) i wysyła z `base` = `updated_at`, które widziała;
+  równoległa zmiana to 409. pdi sprawdza model jeszcze raz i zapisuje autora; konsola wpisuje
+  `operating_model_changed` do Change log.
+- Model z `PDI_OPERATING_MODEL` albo zły plik: strona pokazuje go bez formularzy, z powodem od pdi.
   W logu tylko aplikacja, organizacja i powód; nigdy sekret ani podpis.
 
 Nic z tej strony nie trafia do dziennika zmian.

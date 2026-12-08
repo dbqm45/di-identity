@@ -2,6 +2,7 @@ import type { Application } from './apps.ts';
 import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
+import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
 
 /**
@@ -27,7 +28,7 @@ section.tool table{width:100%}.cards{display:flex;flex-wrap:wrap;gap:12px;margin
 interface PageContext {
   session: AdminSession;
   org: string;
-  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'log';
+  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'log';
 }
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
@@ -41,7 +42,7 @@ export function page(ctx: PageContext, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin Console · ${escape(ctx.org)}</title><style>${STYLE}</style></head><body>
 <header><strong>DI Admin Console</strong><span>${escape(ctx.org)}${orgs}</span>
-<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('connections', 'Connections')}${link('log', 'Change log')}</nav>
+<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('connections', 'Connections')}${link('operating-model', 'Operating model')}${link('log', 'Change log')}</nav>
 <span class="muted">${escape(ctx.session.name)}</span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit">Sign out</button></form></header>
 <main>${body}</main></body></html>`;
@@ -325,6 +326,91 @@ export function connectionsBody(org: string, tools: ToolView[], states: Record<s
 <p class="muted">The console stores no token or connection of any application. The state, who connected, the last fetch and the scope come from each application that reports them in a summary signed for this console; a row says when its application does not answer or is not asked. The suite's applications themselves are on the <a href="/admin/o/${escape(org)}/apps">Applications</a> page.</p>
 <div class="cards">${cards.join('\n')}</div>
 ${sections.join('\n')}`;
+}
+
+/** What the Operating model page shows: DI Decision not set up for the console, turned off, not answering, or the model. */
+export type OperatingModelView =
+  | { kind: 'not_connected' }
+  | { kind: 'off' }
+  | { kind: 'unavailable'; reason: string }
+  | { kind: 'state'; state: ModelState; canEdit: boolean; candidates: ModelPerson[]; csrf: string };
+
+const yesNo = (v: boolean | undefined) => (v === undefined ? '' : v ? 'yes' : 'no');
+
+/**
+ * The operating model of DI Decision (AC3, docs/plan-admin-console-ac3.md): who decides each type of decision and who
+ * stands in, read from pdi each time (the console keeps no copy). Editable only by an admin of DI Decision in the
+ * organization, with people who hold a DI Decision role; one form per rule.
+ */
+export function operatingModelBody(org: string, view: OperatingModelView): string {
+  const intro = `<h1>Operating model</h1>
+<p>Who decides each type of decision in DI Decision for ${escape(org)}, and who stands in. DI Decision keeps the model and checks every decision against it; this page reads it from there and sends changes there.</p>`;
+  if (view.kind === 'not_connected') {
+    return `${intro}<p class="muted">DI Decision is not connected to the console: set APP_URL_DI_DECISION and OPERATING_MODEL_SECRET_DI_DECISION (the same secret as PDI_SUITE_ADMIN_SECRET in DI Decision).</p>`;
+  }
+  if (view.kind === 'off') return `${intro}<p class="muted">DI Decision is off in this organization (<a href="/admin/o/${escape(org)}/apps">Applications</a>).</p>`;
+  if (view.kind === 'unavailable') return `${intro}<p class="error">The operating model could not be read: ${escape(view.reason)}.</p>`;
+  const { state, canEdit, candidates, csrf } = view;
+  const model = state.model;
+  const shown = (p: ModelPerson | null | undefined, inherit: boolean) => (p === undefined ? (inherit ? '<span class="muted">as default</span>' : '<span class="muted">nobody</span>') : p === null ? 'nobody' : escape(p.name));
+  const plain = (v: string, inherit: boolean) => (v === '' ? `<span class="muted">${inherit ? 'as default' : 'not set'}</span>` : escape(v));
+  const row = (label: string, r: Rule, inherit: boolean, type?: string) =>
+    `<tr${type ? ` data-type="${escape(type)}"` : ''}><td>${label}</td><td>${shown(r.decider, inherit)}</td><td>${shown(r.deputy, inherit)}</td><td>${plain(yesNo(r.deputy_protected), inherit)}</td><td>${plain(r.service_owner ?? '', inherit)}</td><td>${plain(String(r.business_days ?? ''), inherit)}</td></tr>`;
+  const types = Object.entries(model?.types ?? {});
+  const table = model
+    ? `<table><thead><tr><th>Decision type</th><th>Decider</th><th>Deputy</th><th>Deputy at protected types</th><th>Service owner</th><th>Deadline (business days)</th></tr></thead><tbody>
+${row('<strong>Default</strong>', model, false)}${types.map(([t, r]) => row(`<code>${escape(t)}</code>`, r, true, t)).join('')}</tbody></table>
+<p class="muted">Deputy decides after the deadline: ${model.deputy_after_deadline === false ? 'no' : 'yes'}.${model.updated_at ? ` Last changed ${escape(model.updated_at.replace('T', ' ').slice(0, 16))} UTC.` : ''}</p>`
+    : '<p class="muted">No operating model yet: anyone with the editor or admin role of DI Decision decides.</p>';
+  const history = state.history.length
+    ? `<h2>Recent changes</h2><table><thead><tr><th>When (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody>${state.history
+      .map((h) => `<tr><td>${escape(h.at.replace('T', ' ').slice(0, 16))}</td><td>${escape(h.by)}</td><td>${escape(h.what)}</td></tr>`).join('')}</tbody></table>`
+    : '';
+  if (!state.editable) return `${intro}${table}<p class="error">It cannot be changed here: ${escape(state.reason ?? 'DI Decision does not allow it')}.</p>${history}`;
+  if (!canEdit) return `${intro}${table}<p class="muted">Only a person with the admin role of DI Decision (di-decision:admin) in ${escape(org)} changes it here.</p>${history}`;
+
+  const base = `/admin/o/${escape(org)}/operating-model`;
+  const hidden = `${csrfField(csrf)}<input type="hidden" name="base" value="${escape(model?.updated_at ?? '')}">`;
+  // A person already in the rule who lost their DI Decision role stays choosable, so saving another field keeps them.
+  const people = (current: ModelPerson | null | undefined) =>
+    current && !candidates.some((c) => c.id === current.id) ? [...candidates, { ...current, name: `${current.name} (no DI Decision role)` }] : candidates;
+  const personSelect = (name: string, current: ModelPerson | null | undefined, first: [string, string][]) => {
+    const chosen = current === undefined ? '' : current === null ? 'none' : current.id;
+    const options = [...first, ...people(current).map((p) => [p.id, p.name] as [string, string])];
+    return `<select name="${name}">${options.map(([v, l]) => `<option value="${escape(v)}"${v === chosen ? ' selected' : ''}>${escape(l)}</option>`).join('')}</select>`;
+  };
+  const choice = (name: string, current: string, options: [string, string][]) =>
+    `<select name="${name}">${options.map(([v, l]) => `<option value="${escape(v)}"${v === current ? ' selected' : ''}>${escape(l)}</option>`).join('')}</select>`;
+  const fields = (r: Rule, isType: boolean) => {
+    const unset: [string, string] = ['', isType ? 'as default' : 'not set'];
+    return `<p><label>Decider<br>${personSelect('decider', r.decider, isType ? [['', 'as default']] : [])}</label></p>
+<p><label>Deputy<br>${personSelect('deputy', r.deputy, isType ? [['', 'as default'], ['none', 'nobody']] : [['none', 'nobody']])}</label></p>
+<p><label>Deputy at protected types<br>${choice('deputy_protected', yesNo(r.deputy_protected), [unset, ['yes', 'yes'], ['no', 'no']])}</label></p>
+<p><label>Service owner<br>${choice('service_owner', r.service_owner ?? '', [unset, ['inform', 'only informed'], ['may', 'may approve (never at protected types)']])}</label></p>
+<p><label>Deadline in business days (empty: ${isType ? 'as default' : 'the recipient\'s default'})<br><input type="number" name="business_days" min="1" max="20" value="${escape(r.business_days ?? '')}"></label></p>`;
+  };
+  if (!candidates.length) {
+    return `${intro}${table}<p class="error">Nobody in ${escape(org)} has a role of DI Decision: grant di-decision:editor or di-decision:admin on the <a href="/admin/o/${escape(org)}/people">People</a> page first.</p>${history}`;
+  }
+  const defaultCard = `<section class="card" data-rule="default"><h2>Default rule</h2><form method="post" action="${base}/rule">${hidden}
+${fields(model ?? ({} as Rule), false)}
+<p><label>Deputy decides after the deadline<br>${choice('deputy_after_deadline', yesNo(model?.deputy_after_deadline), [['', 'yes (default)'], ['yes', 'yes'], ['no', 'no']])}</label></p>
+<button type="submit">${model ? 'Save the default rule' : 'Create the operating model'}</button></form></section>`;
+  const typeCards = model
+    ? types.map(([t, r]) => `<section class="card" data-rule="${escape(t)}"><h2><code>${escape(t)}</code></h2><form method="post" action="${base}/rule">${hidden}<input type="hidden" name="type" value="${escape(t)}">
+${fields(r, true)}<button type="submit">Save</button></form>
+<form method="post" action="${base}/remove">${hidden}<input type="hidden" name="type" value="${escape(t)}"><button type="submit">Remove this rule</button> <span class="muted">The type follows the default rule again.</span></form></section>`)
+    : [];
+  const suggestions = state.types.filter((t) => !model?.types?.[t]);
+  const addCard = model
+    ? `<section class="card" data-rule="new"><h2>A rule for one type</h2><form method="post" action="${base}/rule">${hidden}
+<p><label>Decision type<br><input type="text" name="type" required maxlength="80" pattern="[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*" list="decision-types"></label>
+<datalist id="decision-types">${suggestions.map((t) => `<option value="${escape(t)}">`).join('')}</datalist></p>
+${fields({}, true)}<button type="submit">Add</button></form></section>`
+    : '';
+  return `${intro}${table}
+<p class="muted">Choices are the people of ${escape(org)} with the editor or admin role of DI Decision. A deputy is never the decider of the same rule. DI Decision checks the model again and notes each change with your name.</p>
+<div class="cards">${defaultCard}${typeCards.join('')}${addCard}</div>${history}`;
 }
 
 /** What the invited person sees after joining. */

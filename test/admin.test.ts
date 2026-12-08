@@ -7,6 +7,7 @@ import { suiteApplications, type Application } from '../src/admin/apps.ts';
 import { suiteConnections, TOOLS, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
 import { applicationConnectionStates, reportingApps } from '../src/admin/connection-states.ts';
 import { fakeApp, summary, type FakeApp } from './fake-app.ts';
+import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
 import { buildApp } from '../src/app.ts';
@@ -133,7 +134,7 @@ function fakeDirectory() {
   return { directory, people, agents, providers, grantLog };
 }
 
-function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource } = {}) {
+function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -147,6 +148,7 @@ function setup(options: { now?: () => number; applications?: Application[]; conn
     store, directory: dir.directory, products: PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}),
     connections: options.connections ?? suiteConnections({}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
     ...(options.connectionStates ? { connectionStates: options.connectionStates } : {}),
+    ...(options.operatingModel ? { operatingModel: options.operatingModel } : {}),
   });
   return { app, issuer, store, ...dir };
 }
@@ -629,7 +631,7 @@ test("AC-35: the Connections page is for an admin of the organization only; anot
   const { session } = await signIn(app, issuer);
   const res = await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } });
   assert.equal(res.statusCode, 200);
-  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps">Applications<\/a><a href="\/admin\/o\/acme\/connections" class="on">Connections<\/a><a href="\/admin\/o\/acme\/log">/);
+  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps">Applications<\/a><a href="\/admin\/o\/acme\/connections" class="on">Connections<\/a><a href="\/admin\/o\/acme\/operating-model">Operating model<\/a><a href="\/admin\/o\/acme\/log">/);
   assert.equal((await app.inject({ url: '/admin/o/globex/connections', headers: { cookie: session } })).statusCode, 404);
   issuer.state.next = adminToken(['viewer']);
   assert.equal((await signIn(app, issuer)).back.statusCode, 403);
@@ -944,4 +946,135 @@ test('AR-02: a suite-wide admin role does not count: the organization keeps its 
   people.get('acme')!.find((p) => p.id === 'p-ola')!.legacyRoles = ['di-admin:admin'];
   const csrf = csrfOf((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } })).body);
   assert.equal((await post(app, `/admin/o/acme/people/${ADMIN_SUB}/revoke`, session!, { csrf, role: 'di-admin:admin' })).statusCode, 409);
+});
+
+// AC3 (docs/plan-admin-console-ac3.md): DI Decision's operating model, read from pdi and changed through it.
+
+/** pdi's side as the console sees it: the stored model, its history and every write it received. */
+function fakeDecision(initial: Model | null = null, over: Partial<ModelState> = {}) {
+  const s = { model: initial, history: [] as ModelState['history'], writes: [] as Parameters<OperatingModelClient['write']>[1][], refuse: 0, clock: 0 };
+  const state = (organization: string): ModelState => ({ organization, model: s.model, editable: true, types: ['gate.b3', 'gate.b5', 'triage'], history: s.history, ...over });
+  const client: OperatingModelClient = {
+    async read(organization) { return { state: state(organization) }; },
+    async write(organization, update) {
+      s.writes.push(structuredClone(update));
+      if (s.refuse) return { refused: s.refuse, problems: s.refuse === 422 ? ['decider: unknown person'] : [] };
+      if ((s.model?.updated_at ?? null) !== update.base) return { refused: 409, problems: [] };
+      s.model = { ...update.model, updated_at: `2026-12-08T10:00:0${s.clock++}Z` };
+      s.history.unshift({ at: s.model.updated_at!, by: update.by.name, what: `${update.what} (via Admin Console)` });
+      return { state: state(organization) };
+    },
+  };
+  return { s, client };
+}
+
+async function modelSetup(initial: Model | null = null, over: Partial<ModelState> = {}, roles = ['di-admin:admin', 'di-decision:admin']) {
+  const decision = fakeDecision(initial, over);
+  const t = setup({ operatingModel: decision.client });
+  const acme = t.people.get('acme')!;
+  acme.find((p) => p.id === ADMIN_SUB)!.roles = roles;
+  acme.find((p) => p.id === 'p-ola')!.roles.push('di-decision:editor');
+  acme.push({ id: 'p-marek', name: 'Marek <b>Test</b>', email: 'marek@acme.test', roles: ['di-decision:viewer'], legacyRoles: [] });
+  const { session } = await signIn(t.app, t.issuer);
+  const open = () => t.app.inject({ url: '/admin/o/acme/operating-model', headers: { cookie: session! } });
+  return { ...t, decision, session: session!, open };
+}
+
+const OLA = { name: 'Ola Test', id: 'p-ola' };
+const ADM = { name: 'Adm Test', id: ADMIN_SUB };
+const MODEL: Model = { updated_at: '2026-12-08T09:00:00Z', decider: OLA, deputy: ADM, types: { 'gate.b3': { deputy: null, business_days: 5 } } };
+
+test('OM-01: without DI Decision connected the page says so; the link is in the navigation', async () => {
+  const t = setup();
+  const { session } = await signIn(t.app, t.issuer);
+  const res = await t.app.inject({ url: '/admin/o/acme/operating-model', headers: { cookie: session! } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /DI Decision is not connected to the console/);
+  assert.match(res.body, /href="\/admin\/o\/acme\/operating-model" class="on">Operating model/);
+  const write = await post(t.app, '/admin/o/acme/operating-model/rule', session!, { csrf: csrfOf(res.body), base: '', decider: 'p-ola' });
+  assert.equal(write.statusCode, 404);
+});
+
+test('OM-02: the model shows with its rules and history; another organization answers 404', async () => {
+  const { open, app, session, decision } = await modelSetup(MODEL);
+  decision.s.history.push({ at: '2026-12-08T09:00:00Z', by: 'Ola <i>Test</i>', what: 'set up' });
+  const res = await open();
+  assert.match(res.body, /<tr><td><strong>Default<\/strong><\/td><td>Ola Test<\/td><td>Adm Test<\/td>/);
+  assert.match(res.body, /<tr data-type="gate.b3"><td><code>gate.b3<\/code><\/td><td><span class="muted">as default<\/span><\/td><td>nobody<\/td>/);
+  assert.match(res.body, /Ola &lt;i&gt;Test&lt;\/i&gt;/);
+  // Choices: DI Decision's editors and admins only (Marek is a viewer), escaped.
+  assert.match(res.body, /<option value="p-ola" selected>Ola Test<\/option>/);
+  assert.doesNotMatch(res.body, /p-marek/);
+  assert.equal((await app.inject({ url: '/admin/o/globex/operating-model', headers: { cookie: session } })).statusCode, 404);
+});
+
+test('OM-03: without di-decision:admin the page is read only and a change is refused', async () => {
+  const { open, app, session, decision } = await modelSetup(MODEL, {}, ['di-admin:admin', 'di-decision:editor']);
+  const res = await open();
+  assert.match(res.body, /Only a person with the admin role of DI Decision/);
+  assert.doesNotMatch(res.body, /<form method="post" action="\/admin\/o\/acme\/operating-model/);
+  const write = await post(app, '/admin/o/acme/operating-model/rule', session, { csrf: csrfOf(res.body), base: MODEL.updated_at!, decider: 'p-ola' });
+  assert.equal(write.statusCode, 403);
+  assert.equal(decision.s.writes.length, 0);
+});
+
+test('OM-04: an admin of DI Decision creates the model, adds, changes and removes a type rule; each change is logged with its author', async () => {
+  const { open, app, session, decision, store } = await modelSetup(null);
+  let page = await open();
+  assert.match(page.body, /No operating model yet/);
+  const csrf = csrfOf(page.body);
+  const created = await post(app, '/admin/o/acme/operating-model/rule', session, { csrf, base: '', decider: 'p-ola', deputy: ADMIN_SUB, business_days: '3', deputy_after_deadline: 'no' });
+  assert.equal(created.statusCode, 303);
+  assert.deepEqual(decision.s.writes[0], { model: { decider: OLA, deputy: ADM, business_days: 3, deputy_after_deadline: false }, base: null, by: ADM, what: 'operating model created' });
+  const base = decision.s.model!.updated_at!;
+  assert.equal((await post(app, '/admin/o/acme/operating-model/rule', session, { csrf, base, type: 'gate.b5', decider: ADMIN_SUB, deputy: 'none', deputy_protected: 'yes', service_owner: 'may' })).statusCode, 303);
+  assert.deepEqual(decision.s.model!.types, { 'gate.b5': { decider: ADM, deputy: null, deputy_protected: true, service_owner: 'may' } });
+  let next = decision.s.model!.updated_at!;
+  assert.equal((await post(app, '/admin/o/acme/operating-model/rule', session, { csrf, base: next, type: 'gate.b5', decider: '', deputy: '' })).statusCode, 303);
+  assert.deepEqual(decision.s.model!.types, { 'gate.b5': {} });
+  next = decision.s.model!.updated_at!;
+  assert.equal((await post(app, '/admin/o/acme/operating-model/remove', session, { csrf, base: next, type: 'gate.b5' })).statusCode, 303);
+  assert.deepEqual(decision.s.model!.types, {});
+  assert.equal(decision.s.model!.decider.id, 'p-ola');
+  const log = (await store.latest('acme', 10)).filter((e) => e.kind === 'operating_model_changed').map((e) => e.subject);
+  assert.deepEqual(log, ['rule gate.b5 removed', 'rule gate.b5 changed', 'rule gate.b5 added', 'operating model created']);
+  page = await open();
+  assert.match(page.body, /rule gate.b5 removed \(via Admin Console\)/);
+});
+
+test('OM-05: refusals: a person without a DI Decision role, a deputy who is the decider, a stale form, a bad type, and pdi\'s own answers', async () => {
+  const { open, app, session, decision } = await modelSetup(MODEL);
+  const csrf = csrfOf((await open()).body);
+  const base = MODEL.updated_at!;
+  const send = (form: Record<string, string>, path = 'rule') => post(app, `/admin/o/acme/operating-model/${path}`, session, { csrf, base, ...form });
+  assert.equal((await send({ decider: 'p-marek' })).statusCode, 400);
+  assert.equal((await send({ decider: 'p-gx' })).statusCode, 400);
+  const same = await send({ decider: 'p-ola', deputy: 'p-ola' });
+  assert.equal(same.statusCode, 422);
+  assert.match(same.body, /the default deputy is its decider/);
+  assert.equal((await send({ type: 'gate.b3', decider: ADMIN_SUB })).statusCode, 422); // b3's deputy: default's, Adm
+  assert.equal((await send({ decider: 'p-ola', base: '2026-12-01T00:00:00Z' })).statusCode, 409);
+  assert.equal((await send({ type: 'Gate B3', decider: 'p-ola' })).statusCode, 400);
+  assert.equal((await send({ decider: 'p-ola', business_days: '30' })).statusCode, 400);
+  assert.equal((await send({ type: 'triage' }, 'remove')).statusCode, 404);
+  assert.equal(decision.s.writes.length, 0);
+  decision.s.refuse = 422;
+  const refused = await send({ decider: 'p-ola' });
+  assert.equal(refused.statusCode, 422);
+  assert.match(refused.body, /decider: unknown person/);
+  decision.s.refuse = 409;
+  assert.match((await send({ decider: 'p-ola' })).body, /changed the operating model meanwhile/);
+  decision.s.refuse = 0;
+  // Changes pass the console's checks first: another origin, no form token.
+  assert.equal((await post(app, '/admin/o/acme/operating-model/rule', session, { csrf, base, decider: 'p-ola' }, 'https://evil.example')).statusCode, 403);
+  assert.equal((await post(app, '/admin/o/acme/operating-model/rule', session, { csrf: 'x', base, decider: 'p-ola' })).statusCode, 403);
+});
+
+test('OM-06: a model pdi manages elsewhere is shown without forms, with pdi\'s reason', async () => {
+  const { open, app, session, decision } = await modelSetup(MODEL, { editable: false, reason: 'the model comes from PDI_OPERATING_MODEL' });
+  const res = await open();
+  assert.match(res.body, /It cannot be changed here: the model comes from PDI_OPERATING_MODEL/);
+  assert.doesNotMatch(res.body, /operating-model\/rule/);
+  assert.equal((await post(app, '/admin/o/acme/operating-model/rule', session, { csrf: csrfOf(res.body), base: MODEL.updated_at!, decider: 'p-ola' })).statusCode, 409);
+  assert.equal(decision.s.writes.length, 0);
 });

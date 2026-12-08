@@ -4,7 +4,8 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, refusal } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, refusal, type OperatingModelView } from './pages.ts';
+import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
 import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp } from './packages.ts';
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
@@ -31,6 +32,7 @@ const AGENT = /^agent-[a-z0-9-]{1,100}$/;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const CHANGED_MEANWHILE = 'Someone changed the operating model meanwhile. Open the page again and repeat your change.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface AdminInput {
@@ -51,6 +53,8 @@ export interface AdminInput {
   connections: ToolView[];
   /** The live state of each application's connections (step 1b, `applicationConnectionStates`); without it every state is not reported. */
   connectionStates?: ConnectionStateSource;
+  /** DI Decision's operating model through pdi's API (AC3); without it the page says DI Decision is not connected. */
+  operatingModel?: OperatingModelClient;
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** A console on localhost: an organization's provider may also be on localhost over http (AC1b.2). */
@@ -228,7 +232,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   };
   const nameOf = (clientId: string) => input.applications.find((a) => a.clientId === clientId)?.name ?? clientId;
 
-  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
+  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
@@ -252,6 +256,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const states = await (input.connectionStates ?? statesNotReported)(org).catch(() => ({}));
       return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states, now())));
     }
+    if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(found.session, org))));
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };
   app.get('/admin/o/:org/people', pageFor('people'));
@@ -260,7 +265,134 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   app.get('/admin/o/:org/agents', pageFor('agents'));
   app.get('/admin/o/:org/apps', pageFor('apps'));
   app.get('/admin/o/:org/connections', pageFor('connections'));
+  app.get('/admin/o/:org/operating-model', pageFor('operating-model'));
   app.get('/admin/o/:org/log', pageFor('log'));
+
+  // --- operating model (AC3, docs/plan-admin-console-ac3.md) ---
+
+  const DECISION_ADMIN = `${DECISION_APP}:admin`;
+  /** Who may be chosen (DI Decision's editors and admins) and whether this person may change the model. */
+  const decisionPeople = async (session: AdminSession, org: string) => {
+    const people = await input.directory.people(org);
+    const candidates = people
+      .filter((p) => p.roles.includes(`${DECISION_APP}:editor`) || p.roles.includes(DECISION_ADMIN))
+      .map((p) => ({ name: p.name, id: p.id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { candidates, canEdit: Boolean(people.find((p) => p.id === session.sub)?.roles.includes(DECISION_ADMIN)) };
+  };
+  const operatingModelView = async (session: AdminSession, org: string): Promise<OperatingModelView> => {
+    if (!input.operatingModel) return { kind: 'not_connected' };
+    if (!(await onIn(org)).on.has(DECISION_APP)) return { kind: 'off' };
+    const [answer, who] = await Promise.all([input.operatingModel.read(org), decisionPeople(session, org)]);
+    if ('state' in answer) return { kind: 'state', state: answer.state, ...who, csrf: session.csrf };
+    return { kind: 'unavailable', reason: 'unavailable' in answer ? answer.unavailable : `DI Decision answered ${answer.refused}` };
+  };
+
+  /**
+   * Every change of the model: the console's checks, DI Decision connected and on, the author an admin of DI Decision
+   * here (read from the directory at each change, never from the session), the model read fresh and the form's `base`
+   * still its `updated_at`; then the whole new model goes to pdi with that base.
+   */
+  const modelChange = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    org: string,
+    build: (state: ModelState, candidates: ModelPerson[]) => { model: Model; what: string } | { status: number; message: string },
+  ) => {
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    if (!input.operatingModel) return html(reply, 404, refusal('DI Decision is not connected to the console.'));
+    if (!(await onIn(org)).on.has(DECISION_APP)) return html(reply, 409, refusal('DI Decision is off in this organization.'));
+    const { candidates, canEdit } = await decisionPeople(session, org);
+    if (!canEdit) return html(reply, 403, refusal(`Only a person with the admin role of DI Decision (${DECISION_ADMIN}) in ${org} changes the operating model.`));
+    const read = await input.operatingModel.read(org);
+    if (!('state' in read)) return html(reply, 502, refusal(`The operating model could not be read: ${'unavailable' in read ? read.unavailable : `DI Decision answered ${read.refused}`}.`));
+    if (!read.state.editable) return html(reply, 409, refusal(`The operating model cannot be changed here: ${read.state.reason ?? 'DI Decision does not allow it'}.`));
+    const base = read.state.model?.updated_at ?? null;
+    if (String((request.body as Record<string, unknown>).base ?? '') !== (base ?? '')) return html(reply, 409, refusal(CHANGED_MEANWHILE));
+    const built = build(read.state, candidates);
+    if ('status' in built) return html(reply, built.status, refusal(built.message));
+    const { updated_at: _seen, ...model } = built.model;
+    const problems = modelProblems(model);
+    if (problems.length) return html(reply, 422, refusal(`The model would not be valid: ${problems.join('; ')}.`));
+    const answer = await input.operatingModel.write(org, { model: model as Model, base, by: { name: session.name, id: session.sub }, what: built.what });
+    if ('state' in answer) {
+      await record(session, org, 'operating_model_changed', built.what);
+      return back(reply, org, 'operating-model');
+    }
+    if ('unavailable' in answer) return html(reply, 502, refusal(`DI Decision did not take the change: ${answer.unavailable}.`));
+    if (answer.refused === 409) return html(reply, 409, refusal(CHANGED_MEANWHILE));
+    if (answer.refused === 422) return html(reply, 422, refusal(`DI Decision refused the model: ${answer.problems.join('; ') || 'it is not valid'}.`));
+    if (answer.refused === 403) return html(reply, 409, refusal('DI Decision does not let the console change its operating model now.'));
+    return html(reply, 502, refusal(`DI Decision did not take the change (HTTP ${answer.refused}).`));
+  };
+
+  /** A rule from the form; a person only from the candidates or the one the rule already names. */
+  const ruleFrom = (body: Record<string, unknown>, isType: boolean, current: Rule | undefined, candidates: ModelPerson[]): Rule | string => {
+    const field = (k: string) => String(body[k] ?? '').trim();
+    const person = (id: string) => candidates.find((c) => c.id === id) ?? [current?.decider, current?.deputy].find((p) => p?.id === id) ?? null;
+    const rule: Rule = {};
+    const decider = field('decider');
+    if (decider) {
+      const p = person(decider);
+      if (!p) return 'Choose a decider with a role of DI Decision.';
+      rule.decider = { name: p.name, id: p.id };
+    } else if (!isType) return 'Choose the decider.';
+    const deputy = field('deputy');
+    if (deputy === 'none') {
+      if (isType) rule.deputy = null;
+    } else if (deputy) {
+      const p = person(deputy);
+      if (!p) return 'Choose a deputy with a role of DI Decision.';
+      rule.deputy = { name: p.name, id: p.id };
+    }
+    const protectedField = field('deputy_protected');
+    if (protectedField === 'yes' || protectedField === 'no') rule.deputy_protected = protectedField === 'yes';
+    else if (protectedField) return 'Deputy at protected types: yes, no or empty.';
+    const owner = field('service_owner');
+    if (owner === 'inform' || owner === 'may') rule.service_owner = owner;
+    else if (owner) return 'Service owner: only informed or may approve.';
+    const days = field('business_days');
+    if (days) {
+      if (!/^\d{1,2}$/.test(days) || Number(days) < 1 || Number(days) > 20) return 'The deadline is 1 to 20 business days.';
+      rule.business_days = Number(days);
+    }
+    return rule;
+  };
+
+  app.post('/admin/o/:org/operating-model/rule', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    return modelChange(request, reply, org, (state, candidates) => {
+      const type = String(body.type ?? '').trim();
+      const model = state.model;
+      if (!type) {
+        const rule = ruleFrom(body, false, model ?? undefined, candidates);
+        if (typeof rule === 'string') return { status: 400, message: rule };
+        const after = String(body.deputy_after_deadline ?? '');
+        if (!['', 'yes', 'no'].includes(after)) return { status: 400, message: 'Deputy after the deadline: yes, no or empty.' };
+        const next: Model = { ...(rule as Model), ...(after ? { deputy_after_deadline: after === 'yes' } : {}), ...(model?.types ? { types: model.types } : {}) };
+        return { model: next, what: model ? 'default rule changed' : 'operating model created' };
+      }
+      if (!model) return { status: 409, message: 'Create the default rule first.' };
+      if (type.length > 80 || !TYPE_NAME.test(type)) return { status: 400, message: 'A decision type is lower-case words joined by dots, e.g. gate.b3.' };
+      const had = model.types?.[type];
+      if (!had && Object.keys(model.types ?? {}).length >= 100) return { status: 409, message: 'At most 100 types have a rule of their own.' };
+      const rule = ruleFrom(body, true, had, candidates);
+      if (typeof rule === 'string') return { status: 400, message: rule };
+      return { model: { ...model, types: { ...model.types, [type]: rule } }, what: `rule ${type} ${had ? 'changed' : 'added'}` };
+    });
+  });
+
+  app.post('/admin/o/:org/operating-model/remove', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const type = String(((request.body ?? {}) as Record<string, unknown>).type ?? '');
+    return modelChange(request, reply, org, (state) => {
+      if (!state.model?.types || !Object.hasOwn(state.model.types, type)) return { status: 404, message: 'No rule for that type.' };
+      const { [type]: _gone, ...types } = state.model.types;
+      return { model: { ...state.model, types }, what: `rule ${type} removed` };
+    });
+  });
 
   // --- changes ---
 
