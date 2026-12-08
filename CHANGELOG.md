@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.29] - 2026-12-08
+
+### Added
+
+- **admin:** add the Operating model page for DI Decision (#39)
+
 ## [0.1.28] - 2026-12-08
 
 ### Added
