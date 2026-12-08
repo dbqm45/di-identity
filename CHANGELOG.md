@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.31] - 2026-12-08
+
+### Fixed
+
+- **keycloak:** find an organization by alias, not through name search (#42)
+
 ## [0.1.30] - 2026-12-08
 
 ### Added
