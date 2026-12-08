@@ -8,6 +8,7 @@ import { suiteConnections, TOOLS, type ConnectionStateSource, type ToolView } fr
 import { applicationConnectionStates, reportingApps } from '../src/admin/connection-states.ts';
 import { fakeApp, summary, type FakeApp } from './fake-app.ts';
 import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
+import type { ChannelsClient, ChannelsState, ChannelsUpdate } from '../src/admin/channels-settings.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
 import { buildApp } from '../src/app.ts';
@@ -134,7 +135,7 @@ function fakeDirectory() {
   return { directory, people, agents, providers, grantLog };
 }
 
-function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient } = {}) {
+function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -149,6 +150,7 @@ function setup(options: { now?: () => number; applications?: Application[]; conn
     connections: options.connections ?? suiteConnections({}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
     ...(options.connectionStates ? { connectionStates: options.connectionStates } : {}),
     ...(options.operatingModel ? { operatingModel: options.operatingModel } : {}),
+    ...(options.channelsSettings ? { channelsSettings: options.channelsSettings } : {}),
   });
   return { app, issuer, store, ...dir };
 }
@@ -631,7 +633,7 @@ test("AC-35: the Connections page is for an admin of the organization only; anot
   const { session } = await signIn(app, issuer);
   const res = await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } });
   assert.equal(res.statusCode, 200);
-  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps">Applications<\/a><a href="\/admin\/o\/acme\/connections" class="on">Connections<\/a><a href="\/admin\/o\/acme\/operating-model">Operating model<\/a><a href="\/admin\/o\/acme\/log">/);
+  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps">Applications<\/a><a href="\/admin\/o\/acme\/connections" class="on">Connections<\/a><a href="\/admin\/o\/acme\/operating-model">Operating model<\/a><a href="\/admin\/o\/acme\/channels">Channels<\/a><a href="\/admin\/o\/acme\/log">/);
   assert.equal((await app.inject({ url: '/admin/o/globex/connections', headers: { cookie: session } })).statusCode, 404);
   issuer.state.next = adminToken(['viewer']);
   assert.equal((await signIn(app, issuer)).back.statusCode, 403);
@@ -1077,4 +1079,130 @@ test('OM-06: a model pdi manages elsewhere is shown without forms, with pdi\'s r
   assert.doesNotMatch(res.body, /operating-model\/rule/);
   assert.equal((await post(app, '/admin/o/acme/operating-model/rule', session, { csrf: csrfOf(res.body), base: MODEL.updated_at!, decider: 'p-ola' })).statusCode, 409);
   assert.equal(decision.s.writes.length, 0);
+});
+
+// AC4 (docs/plan-admin-console-ac4.md): DI Channels' notification rules, read from DI Channels and changed through it.
+
+const CH_DEFAULTS: ChannelsState['settings'] = {
+  quiet_hours: { from: 18, until: 8, weekends: true, time_zone: 'Europe/Warsaw' }, approver: null, watch: [], suggestions: { problems: true, decisions: true },
+};
+
+/** DI Channels' side as the console sees it: the stored settings, the environment's fields and every write it received. */
+function fakeChannels(over: Partial<ChannelsState> = {}) {
+  const s = { settings: structuredClone(CH_DEFAULTS), history: [] as ChannelsState['history'], writes: [] as ChannelsUpdate[], refuse: 0, clock: 0 };
+  const state = (organization: string): ChannelsState => ({
+    organization, settings: s.settings, managed: [], editable: true, slack: { state: 'connected', team: 'Acme <Slack>', missing_scopes: [] }, history: s.history, ...over,
+  });
+  const client: ChannelsClient = {
+    async read(organization) { return { state: state(organization) }; },
+    async write(organization, update) {
+      s.writes.push(structuredClone(update));
+      if (s.refuse) return { refused: s.refuse, problems: s.refuse === 422 ? ['quiet_hours.time_zone is not a known time zone'] : [] };
+      if ((s.settings.updated_at ?? null) !== update.base) return { refused: 409, problems: [] };
+      s.settings = { ...CH_DEFAULTS, ...update.settings, updated_at: `2026-12-08T11:00:0${s.clock++}Z` };
+      s.history.unshift({ at: s.settings.updated_at!, by: update.by.name, what: update.what });
+      return { state: state(organization) };
+    },
+  };
+  return { s, client };
+}
+
+async function channelsSetup(over: Partial<ChannelsState> = {}, roles = ['di-admin:admin', 'di-channels:admin']) {
+  const channels = fakeChannels(over);
+  const t = setup({ channelsSettings: channels.client });
+  const acme = t.people.get('acme')!;
+  acme.find((p) => p.id === ADMIN_SUB)!.roles = roles;
+  acme.find((p) => p.id === 'p-ola')!.roles.push('di-decision:editor');
+  acme.push({ id: 'p-marek', name: 'Marek Test', email: 'marek@acme.test', roles: ['di-channels:viewer'], legacyRoles: [] });
+  const { session } = await signIn(t.app, t.issuer);
+  const open = () => t.app.inject({ url: '/admin/o/acme/channels', headers: { cookie: session! } });
+  return { ...t, channels, session: session!, open };
+}
+
+const QUIET_FORM = { quiet_from: '18', quiet_until: '8', weekends: 'yes', time_zone: 'Europe/Warsaw', approver: 'none', watch: '', suggest_problems: 'yes', suggest_decisions: 'yes' };
+
+test('CH-01: without DI Channels connected the page says so; the link is in the navigation', async () => {
+  const t = setup();
+  const { session } = await signIn(t.app, t.issuer);
+  const res = await t.app.inject({ url: '/admin/o/acme/channels', headers: { cookie: session! } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /DI Channels is not connected to the console/);
+  assert.match(res.body, /href="\/admin\/o\/acme\/channels" class="on">Channels/);
+  assert.equal((await post(t.app, '/admin/o/acme/channels/settings', session!, { csrf: csrfOf(res.body), base: '', ...QUIET_FORM })).statusCode, 404);
+});
+
+test('CH-02: the Slack installation on top, then the rules; missing scopes and an expired token say how to reinstall', async () => {
+  const { open } = await channelsSetup({ slack: { state: 'connected', team: 'Acme <Slack>', missing_scopes: ['channels:history'] } });
+  const res = await open();
+  assert.match(res.body, /Installed in Acme &lt;Slack&gt;/);
+  assert.match(res.body, /The token lacks <code>channels:history<\/code>/);
+  assert.match(res.body, /href="https:\/\/api.slack.com\/apps"/);
+  assert.match(res.body, /<tr data-field="quiet_hours"><td>Quiet hours<\/td><td>18:00–08:00, weekends · Europe\/Warsaw/);
+  assert.match(res.body, /Not changed yet: the defaults apply/);
+  // The approver is chosen among DI Decision's people (Ola), not DI Channels' (Marek).
+  assert.match(res.body, /<option value="p-ola">Ola Test<\/option>/);
+  assert.doesNotMatch(res.body, /p-marek/);
+  const expired = await (await channelsSetup({ slack: { state: 'expired', missing_scopes: [] } })).open();
+  assert.match(expired.body, /Slack no longer accepts the bot token/);
+});
+
+test('CH-03: an admin of DI Channels changes the rules; only changed fields are named and logged with the author', async () => {
+  const { open, app, session, channels, store } = await channelsSetup();
+  const csrf = csrfOf((await open()).body);
+  const same = await post(app, '/admin/o/acme/channels/settings', session, { csrf, base: '', ...QUIET_FORM });
+  assert.equal(same.statusCode, 303);
+  assert.equal(channels.s.writes.length, 0, 'nothing changed, nothing sent');
+  const saved = await post(app, '/admin/o/acme/channels/settings', session, {
+    csrf, base: '', ...QUIET_FORM, quiet_from: '19', quiet_until: '7', weekends: '', approver: 'p-ola', watch: 'C0ABC, C0DEF C0ABC', suggest_decisions: '',
+  });
+  assert.equal(saved.statusCode, 303);
+  assert.deepEqual(channels.s.writes[0], {
+    settings: {
+      quiet_hours: { from: 19, until: 7, weekends: false, time_zone: 'Europe/Warsaw' }, approver: { name: 'Ola Test', id: 'p-ola' },
+      watch: ['C0ABC', 'C0DEF'], suggestions: { problems: true, decisions: false },
+    },
+    base: null, by: ADM, what: 'quiet hours, approver, watched channels, suggestions changed',
+  });
+  const log = (await store.latest('acme', 10)).filter((e) => e.kind === 'channels_settings_changed').map((e) => e.subject);
+  assert.deepEqual(log, ['quiet hours, approver, watched channels, suggestions changed']);
+  const page = await open();
+  assert.match(page.body, /<option value="p-ola" selected>Ola Test<\/option>/);
+  assert.match(page.body, /name="base" value="2026-12-08T11:00:00Z"/);
+});
+
+test('CH-04: refusals: no DI Channels admin, a bad hour, zone, channel or approver, a stale form, and DI Channels\' own answers', async () => {
+  const viewer = await channelsSetup({}, ['di-admin:admin', 'di-channels:viewer']);
+  const ro = await viewer.open();
+  assert.match(ro.body, /Only a person with the admin role of DI Channels/);
+  assert.doesNotMatch(ro.body, /channels\/settings/);
+  assert.equal((await post(viewer.app, '/admin/o/acme/channels/settings', viewer.session, { csrf: csrfOf(ro.body), base: '', ...QUIET_FORM, watch: 'C0ABC' })).statusCode, 403);
+
+  const { open, app, session, channels } = await channelsSetup();
+  const csrf = csrfOf((await open()).body);
+  const send = (form: Record<string, string>) => post(app, '/admin/o/acme/channels/settings', session, { csrf, base: '', ...QUIET_FORM, ...form });
+  assert.equal((await send({ quiet_from: '24' })).statusCode, 400);
+  assert.equal((await send({ time_zone: 'Mars/Base' })).statusCode, 400);
+  assert.equal((await send({ watch: 'general' })).statusCode, 400);
+  assert.equal((await send({ approver: 'p-marek' })).statusCode, 400);
+  assert.equal((await send({ watch: 'C0ABC', base: '2026-12-01T00:00:00Z' })).statusCode, 409);
+  assert.equal(channels.s.writes.length, 0);
+  channels.s.refuse = 422;
+  assert.match((await send({ watch: 'C0ABC' })).body, /DI Channels refused the settings: quiet_hours.time_zone is not a known time zone/);
+  channels.s.refuse = 409;
+  assert.match((await send({ watch: 'C0ABC' })).body, /changed the channel settings meanwhile/);
+  channels.s.refuse = 0;
+  assert.equal((await post(app, '/admin/o/acme/channels/settings', session, { csrf, base: '', ...QUIET_FORM, watch: 'C0ABC' }, 'https://evil.example')).statusCode, 403);
+});
+
+test('CH-05: a field set in DI Channels\' environment is read only and never sent; without a state directory nothing is editable', async () => {
+  const { open, app, session, channels } = await channelsSetup({ managed: ['quiet_hours', 'approver'] });
+  const res = await open();
+  assert.match(res.body, /<tr data-field="approver"><td>Fallback approver<\/td><td>a Slack user <span class="muted">\(set in the environment\)<\/span>/);
+  assert.doesNotMatch(res.body, /name="quiet_from"|name="approver"/);
+  assert.equal((await post(app, '/admin/o/acme/channels/settings', session, { csrf: csrfOf(res.body), base: '', quiet_from: '1', approver: 'p-ola', watch: 'C0ABC', suggest_problems: 'yes', suggest_decisions: 'yes' })).statusCode, 303);
+  assert.deepEqual(channels.s.writes[0]!.settings, { watch: ['C0ABC'], suggestions: { problems: true, decisions: true } });
+  const locked = await channelsSetup({ editable: false, reason: 'DI_CHANNELS_STATE_DIR is not set' });
+  const page = await locked.open();
+  assert.match(page.body, /They cannot be changed here: DI_CHANNELS_STATE_DIR is not set/);
+  assert.equal((await post(locked.app, '/admin/o/acme/channels/settings', locked.session, { csrf: csrfOf(page.body), base: '', ...QUIET_FORM, watch: 'C0ABC' })).statusCode, 409);
 });

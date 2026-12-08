@@ -4,7 +4,8 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, refusal, type OperatingModelView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, type OperatingModelView, type ChannelsView } from './pages.ts';
+import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
 import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp } from './packages.ts';
@@ -33,6 +34,7 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const CHANGED_MEANWHILE = 'Someone changed the operating model meanwhile. Open the page again and repeat your change.';
+const CHANNELS_CHANGED_MEANWHILE = 'Someone changed the channel settings meanwhile. Open the page again and repeat your change.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface AdminInput {
@@ -55,6 +57,8 @@ export interface AdminInput {
   connectionStates?: ConnectionStateSource;
   /** DI Decision's operating model through pdi's API (AC3); without it the page says DI Decision is not connected. */
   operatingModel?: OperatingModelClient;
+  /** DI Channels' notification rules through its API (AC4); without it the page says DI Channels is not connected. */
+  channelsSettings?: ChannelsClient;
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** A console on localhost: an organization's provider may also be on localhost over http (AC1b.2). */
@@ -232,7 +236,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   };
   const nameOf = (clientId: string) => input.applications.find((a) => a.clientId === clientId)?.name ?? clientId;
 
-  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
+  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
@@ -257,6 +261,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states, now())));
     }
     if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(found.session, org))));
+    if (section === 'channels') return html(reply, 200, page(ctx, channelsBody(org, await channelsView(found.session, org))));
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };
   app.get('/admin/o/:org/people', pageFor('people'));
@@ -266,6 +271,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   app.get('/admin/o/:org/apps', pageFor('apps'));
   app.get('/admin/o/:org/connections', pageFor('connections'));
   app.get('/admin/o/:org/operating-model', pageFor('operating-model'));
+  app.get('/admin/o/:org/channels', pageFor('channels'));
   app.get('/admin/o/:org/log', pageFor('log'));
 
   // --- operating model (AC3, docs/plan-admin-console-ac3.md) ---
@@ -392,6 +398,89 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const { [type]: _gone, ...types } = state.model.types;
       return { model: { ...state.model, types }, what: `rule ${type} removed` };
     });
+  });
+
+  // --- channels (AC4, docs/plan-admin-console-ac4.md) ---
+
+  const CHANNELS_ADMIN = `${CHANNELS_APP}:admin`;
+  /** Who may be the fallback approver (DI Decision's editors and admins) and whether this person may change the rules. */
+  const channelsPeople = async (session: AdminSession, org: string) => {
+    const people = await input.directory.people(org);
+    const candidates = people
+      .filter((p) => p.roles.includes(`${DECISION_APP}:editor`) || p.roles.includes(DECISION_ADMIN))
+      .map((p) => ({ name: p.name, id: p.id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { candidates, canEdit: Boolean(people.find((p) => p.id === session.sub)?.roles.includes(CHANNELS_ADMIN)) };
+  };
+  const channelsView = async (session: AdminSession, org: string): Promise<ChannelsView> => {
+    if (!input.channelsSettings) return { kind: 'not_connected' };
+    if (!(await onIn(org)).on.has(CHANNELS_APP)) return { kind: 'off' };
+    const [answer, who] = await Promise.all([input.channelsSettings.read(org), channelsPeople(session, org)]);
+    if ('state' in answer) return { kind: 'state', state: answer.state, ...who, csrf: session.csrf, timeZones: timeZones() };
+    return { kind: 'unavailable', reason: 'unavailable' in answer ? answer.unavailable : `DI Channels answered ${answer.refused}` };
+  };
+
+  /** The rules from the form, for the fields the environment does not set; a person only from the candidates or the current one. */
+  const channelsFrom = (body: Record<string, unknown>, current: ChannelsSettings, managed: ChannelsField[], candidates: ModelPerson[]): Omit<ChannelsSettings, 'updated_at'> | string => {
+    const field = (k: string) => String(body[k] ?? '').trim();
+    const out: Omit<ChannelsSettings, 'updated_at'> = {};
+    if (!managed.includes('quiet_hours') && (field('quiet_from') || field('quiet_until') || field('time_zone'))) {
+      const [from, until] = [field('quiet_from'), field('quiet_until')];
+      if (!/^\d{1,2}$/.test(from) || !/^\d{1,2}$/.test(until) || Number(from) > 23 || Number(until) > 23) return 'Quiet hours start and end at a full hour, 0 to 23.';
+      const zone = field('time_zone');
+      if (!validTimeZone(zone)) return 'Choose a time zone such as Europe/Warsaw.';
+      out.quiet_hours = { from: Number(from), until: Number(until), weekends: field('weekends') === 'yes', time_zone: zone };
+    }
+    if (!managed.includes('approver')) {
+      const id = field('approver');
+      if (id === 'none' || id === '') out.approver = null;
+      else {
+        const p = candidates.find((c) => c.id === id) ?? (current.approver?.id === id ? current.approver : null);
+        if (!p) return 'Choose an approver with a role of DI Decision.';
+        out.approver = { name: p.name, id: p.id };
+      }
+    }
+    if (!managed.includes('watch')) {
+      const ids = [...new Set(field('watch').split(/[\s,;]+/).filter(Boolean))];
+      if (!ids.every((c) => CHANNEL.test(c))) return 'Channel ids look like C0123ABCD (public channels only).';
+      if (ids.length > 20) return 'At most 20 watched channels.';
+      out.watch = ids;
+    }
+    out.suggestions = { problems: field('suggest_problems') === 'yes', decisions: field('suggest_decisions') === 'yes' };
+    return out;
+  };
+
+  const LABELS: Record<ChannelsField, string> = { quiet_hours: 'quiet hours', approver: 'approver', watch: 'watched channels', suggestions: 'suggestions' };
+
+  app.post('/admin/o/:org/channels/settings', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    if (!input.channelsSettings) return html(reply, 404, refusal('DI Channels is not connected to the console.'));
+    if (!(await onIn(org)).on.has(CHANNELS_APP)) return html(reply, 409, refusal('DI Channels is off in this organization.'));
+    const { candidates, canEdit } = await channelsPeople(session, org);
+    if (!canEdit) return html(reply, 403, refusal(`Only a person with the admin role of DI Channels (${CHANNELS_ADMIN}) in ${org} changes the channel settings.`));
+    const read = await input.channelsSettings.read(org);
+    if (!('state' in read)) return html(reply, 502, refusal(`The settings could not be read: ${'unavailable' in read ? read.unavailable : `DI Channels answered ${read.refused}`}.`));
+    if (!read.state.editable) return html(reply, 409, refusal(`The settings cannot be changed here: ${read.state.reason ?? 'DI Channels does not allow it'}.`));
+    const base = read.state.settings.updated_at ?? null;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (String(body.base ?? '') !== (base ?? '')) return html(reply, 409, refusal(CHANNELS_CHANGED_MEANWHILE));
+    const settings = channelsFrom(body, read.state.settings, read.state.managed, candidates);
+    if (typeof settings === 'string') return html(reply, 400, refusal(settings));
+    const changed = (Object.keys(settings) as ChannelsField[]).filter((f) => JSON.stringify(settings[f]) !== JSON.stringify(read.state.settings[f]));
+    if (!changed.length) return back(reply, org, 'channels');
+    const what = `${changed.map((f) => LABELS[f]).join(', ')} changed`;
+    const answer = await input.channelsSettings.write(org, { settings, base, by: { name: session.name, id: session.sub }, what });
+    if ('state' in answer) {
+      await record(session, org, 'channels_settings_changed', what);
+      return back(reply, org, 'channels');
+    }
+    if ('unavailable' in answer) return html(reply, 502, refusal(`DI Channels did not take the change: ${answer.unavailable}.`));
+    if (answer.refused === 409) return html(reply, 409, refusal(CHANNELS_CHANGED_MEANWHILE));
+    if (answer.refused === 422) return html(reply, 422, refusal(`DI Channels refused the settings: ${answer.problems.join('; ') || 'they are not valid'}.`));
+    if (answer.refused === 403) return html(reply, 409, refusal('DI Channels does not let the console change these settings now.'));
+    return html(reply, 502, refusal(`DI Channels did not take the change (HTTP ${answer.refused}).`));
   });
 
   // --- changes ---
