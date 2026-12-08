@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { modelProblems, operatingModelClient, operatingModelLink, parseState, type Model } from '../src/admin/operating-model.ts';
 import { signatureProblem } from '../src/events/signature.ts';
@@ -36,6 +37,20 @@ async function fakePdi(handle: Handler) {
   return { base, seen };
 }
 const json = (res: ServerResponse, status: number, value: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+
+test('the checks in code follow the pinned contract 0.36.0, and its example passes', () => {
+  const schema = JSON.parse(readFileSync('contract/operating-model.schema.json', 'utf8'));
+  const d = schema.$defs;
+  assert.deepEqual(Object.keys(d.model.properties).sort(), ['business_days', 'decider', 'deputy', 'deputy_after_deadline', 'deputy_protected', 'service_owner', 'types', 'updated_at']);
+  assert.deepEqual(Object.keys(d.rule.properties).sort(), ['business_days', 'decider', 'deputy', 'deputy_protected', 'service_owner']);
+  assert.deepEqual(Object.keys(d.person.properties).sort(), ['id', 'name']);
+  assert.deepEqual(d.rule.properties.service_owner.enum, ['inform', 'may']);
+  assert.deepEqual([d.rule.properties.business_days.minimum, d.rule.properties.business_days.maximum], [1, 20]);
+  assert.deepEqual(Object.keys(d.state.properties).sort(), ['editable', 'history', 'model', 'organization', 'reason', 'types']);
+  assert.deepEqual(Object.keys(d.update.properties).sort(), ['base', 'by', 'model', 'what']);
+  assert.equal(d.model.properties.types.propertyNames.pattern, '^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$');
+  assert.deepEqual(modelProblems(JSON.parse(readFileSync('contract/examples/operating-model.json', 'utf8'))), []);
+});
 
 test('the console asks pdi only with an address and its own long enough secret', () => {
   assert.equal(operatingModelLink({}), null);
