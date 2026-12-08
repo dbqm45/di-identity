@@ -38,7 +38,7 @@ async function fakePdi(handle: Handler) {
 }
 const json = (res: ServerResponse, status: number, value: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
 
-test('the checks in code follow the pinned contract 0.36.0, and its example passes', () => {
+test('the checks in code follow the pinned contract, and its example passes', () => {
   const schema = JSON.parse(readFileSync('contract/operating-model.schema.json', 'utf8'));
   const d = schema.$defs;
   assert.deepEqual(Object.keys(d.model.properties).sort(), ['business_days', 'decider', 'deputy', 'deputy_after_deadline', 'deputy_protected', 'service_owner', 'types', 'updated_at']);

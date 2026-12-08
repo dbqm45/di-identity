@@ -168,7 +168,7 @@ otwarciu strony i nie ma kopii.
 - Wymaga `APP_URL_DI_DECISION` i `OPERATING_MODEL_SECRET_DI_DECISION` (co najmniej 32 znaki, inny niż
   `CONNECTIONS_SECRET_DI_DECISION`; ta sama wartość w pdi jako `PDI_SUITE_ADMIN_SECRET`). Bez nich strona mówi, że DI
   Decision nie jest połączone. Żądania `GET`/`PUT <adres>/api/suite/operating-model?organization=<alias>` z
-  `X-DI-Signature: v1=HMAC-SHA256(sekret, "<timestamp>.<METODA>.<ścieżka z zapytaniem>.<treść>")` (kontrakt 0.36.0,
+  `X-DI-Signature: v1=HMAC-SHA256(sekret, "<timestamp>.<METODA>.<ścieżka z zapytaniem>.<treść>")` (kontrakt od 0.36.0,
   `contract/operating-model.schema.json`); 3 s, bez przekierowań, odpowiedź do 256 KB, sprawdzana ze schematem.
 - Zmienia tylko osoba z `di-decision:admin` w tej organizacji (sprawdzane w katalogu przy każdej zmianie); reszta
   widzi stronę do odczytu. Do wyboru są osoby z `di-decision:editor` albo `di-decision:admin`.
@@ -180,6 +180,26 @@ otwarciu strony i nie ma kopii.
   W logu tylko aplikacja, organizacja i powód; nigdy sekret ani podpis.
 
 Nic z tej strony nie trafia do dziennika zmian.
+
+### Channels (AC4)
+
+Strona `/admin/o/<org>/channels` (`docs/plan-admin-console-ac4.md`, `src/admin/channels-settings.ts`): jak DI Channels
+powiadamia ludzi w Slacku. Ustawienia trzyma DI Channels (plik w swoim katalogu stanu); konsola czyta je przy każdym
+otwarciu strony i nie ma kopii.
+
+- Wymaga `APP_URL_DI_CHANNELS` i `CHANNELS_ADMIN_SECRET_DI_CHANNELS` (co najmniej 32 znaki, inny niż
+  `CONNECTIONS_SECRET_DI_CHANNELS`; ta sama wartość w DI Channels jako `SUITE_ADMIN_SECRET`). Żądania `GET`/`PUT
+  <adres>/api/suite/channels-settings?organization=<alias>`, podpisane jak przy Operating model (kontrakt 0.37.0,
+  `contract/channels-settings.schema.json`); te same limity (3 s, bez przekierowań, 256 KB, sprawdzenie schematem).
+- Na górze stan instalacji w Slacku (przestrzeń, token odrzucony przez Slacka, uprawnienia z manifestu, których token
+  nie ma) z linkiem do ponownej instalacji; token zostaje w środowisku DI Channels.
+- Pod nim zasady: godziny ciszy (od, do, weekendy, strefa), zatwierdzający zapasowy (do wyboru osoby z
+  `di-decision:editor` albo `di-decision:admin`), obserwowane kanały i osobne przełączniki propozycji problemów i
+  decyzji. Pole ustawione w środowisku DI Channels jest tylko do odczytu i konsola go nie wysyła.
+- Zmienia tylko osoba z `di-channels:admin` w tej organizacji (sprawdzane w katalogu przy każdej zmianie). Konsola
+  wysyła tylko wtedy, gdy coś się zmieniło, z `base` = `updated_at`, które widziała (równoległa zmiana to 409), i
+  wpisuje `channels_settings_changed` z listą zmienionych pól do Change log. Bez katalogu stanu w DI Channels strona
+  pokazuje zasady bez formularza, z powodem.
 
 ### Strona logowania bez hasła (DI1)
 

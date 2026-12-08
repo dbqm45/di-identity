@@ -3,6 +3,7 @@ import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type 
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
+import type { ChannelsState, Field as ChannelsField } from './channels-settings.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
 
 /**
@@ -28,7 +29,7 @@ section.tool table{width:100%}.cards{display:flex;flex-wrap:wrap;gap:12px;margin
 interface PageContext {
   session: AdminSession;
   org: string;
-  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'log';
+  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log';
 }
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
@@ -42,7 +43,7 @@ export function page(ctx: PageContext, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin Console · ${escape(ctx.org)}</title><style>${STYLE}</style></head><body>
 <header><strong>DI Admin Console</strong><span>${escape(ctx.org)}${orgs}</span>
-<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('connections', 'Connections')}${link('operating-model', 'Operating model')}${link('log', 'Change log')}</nav>
+<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('connections', 'Connections')}${link('operating-model', 'Operating model')}${link('channels', 'Channels')}${link('log', 'Change log')}</nav>
 <span class="muted">${escape(ctx.session.name)}</span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit">Sign out</button></form></header>
 <main>${body}</main></body></html>`;
@@ -411,6 +412,94 @@ ${fields({}, true)}<button type="submit">Add</button></form></section>`
   return `${intro}${table}
 <p class="muted">Choices are the people of ${escape(org)} with the editor or admin role of DI Decision. A deputy is never the decider of the same rule. DI Decision checks the model again and notes each change with your name.</p>
 <div class="cards">${defaultCard}${typeCards.join('')}${addCard}</div>${history}`;
+}
+
+/** What the Channels page shows: DI Channels not set up for the console, turned off, not answering, or its settings. */
+export type ChannelsView =
+  | { kind: 'not_connected' }
+  | { kind: 'off' }
+  | { kind: 'unavailable'; reason: string }
+  | { kind: 'state'; state: ChannelsState; canEdit: boolean; candidates: ModelPerson[]; csrf: string; timeZones: string[] };
+
+/** Slack's page where the app is reinstalled (a fixed address: the console does not know the app's id). */
+export const SLACK_APPS_URL = 'https://api.slack.com/apps';
+const LABELS: Record<ChannelsField, string> = { quiet_hours: 'Quiet hours', approver: 'Fallback approver', watch: 'Watched channels', suggestions: 'Suggestions' };
+const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+
+/**
+ * DI Channels' notification rules (AC4, docs/plan-admin-console-ac4.md), read from DI Channels each time (the console
+ * keeps no copy): the Slack installation on top, then the rules. A rule set in DI Channels' environment is shown read
+ * only. Editable only by an admin of DI Channels in the organization; the approver is chosen among DI Decision's people.
+ */
+export function channelsBody(org: string, view: ChannelsView): string {
+  const intro = `<h1>Channels</h1>
+<p>How DI Channels notifies people of ${escape(org)} in Slack. DI Channels keeps these rules and reads them for every message; this page reads them from there and sends changes there.</p>`;
+  if (view.kind === 'not_connected') {
+    return `${intro}<p class="muted">DI Channels is not connected to the console: set APP_URL_DI_CHANNELS and CHANNELS_ADMIN_SECRET_DI_CHANNELS (the same secret as SUITE_ADMIN_SECRET in DI Channels).</p>`;
+  }
+  if (view.kind === 'off') return `${intro}<p class="muted">DI Channels is off in this organization (<a href="/admin/o/${escape(org)}/apps">Applications</a>).</p>`;
+  if (view.kind === 'unavailable') return `${intro}<p class="error">The settings could not be read: ${escape(view.reason)}.</p>`;
+  const { state, canEdit, candidates, csrf } = view;
+  const s = state.settings;
+  const slack = state.slack;
+  const reinstall = `<a href="${SLACK_APPS_URL}" rel="noopener noreferrer">reinstall the app in Slack</a> (Your apps → the app → Install App → Reinstall to Workspace)`;
+  const install = slack.state === 'connected'
+    ? `<p class="state state-ok">Installed${slack.team ? ` in ${escape(slack.team)}` : ''}.</p>${slack.missing_scopes.length
+      ? `<p class="state state-warn">The token lacks ${slack.missing_scopes.map((x) => `<code>${escape(x)}</code>`).join(', ')}: paste the current manifest of DI Channels in the app's settings and ${reinstall}.</p>`
+      : '<p class="muted">The token has every permission DI Channels asks for.</p>'}`
+    : slack.state === 'expired'
+      ? `<p class="state state-bad">Slack no longer accepts the bot token: ${reinstall} and put the new token in SLACK_BOT_TOKEN of DI Channels.</p>`
+      : slack.state === 'error'
+        ? '<p class="state state-bad">Slack answered with an error when DI Channels checked the token.</p>'
+        : '<p class="state state-off">Slack did not answer DI Channels just now.</p>';
+  const managed = (f: ChannelsField) => state.managed.includes(f);
+  const env = '<span class="muted">(set in the environment)</span>';
+  const q = s.quiet_hours;
+  const value: Record<ChannelsField, string> = {
+    quiet_hours: q ? `${q.from === q.until ? 'none on working days' : `${hh(q.from)}–${hh(q.until)}`}${q.weekends ? ', weekends' : ''} · ${escape(q.time_zone)}` : '',
+    approver: s.approver ? escape(s.approver.name) : managed('approver') ? 'a Slack user' : '<span class="muted">nobody</span>',
+    watch: s.watch?.length ? s.watch.map((c) => `<code>${escape(c)}</code>`).join(' ') : '<span class="muted">none</span>',
+    suggestions: s.suggestions ? `problems ${s.suggestions.problems ? 'on' : 'off'}, decisions ${s.suggestions.decisions ? 'on' : 'off'}` : '',
+  };
+  const table = `<table><tbody>${(Object.keys(LABELS) as ChannelsField[]).map((f) => `<tr data-field="${f}"><td>${LABELS[f]}</td><td>${value[f]} ${managed(f) ? env : ''}</td></tr>`).join('')}</tbody></table>
+<p class="muted">${s.updated_at ? `Last changed ${escape(s.updated_at.replace('T', ' ').slice(0, 16))} UTC.` : 'Not changed yet: the defaults apply.'}</p>`;
+  const history = state.history.length
+    ? `<h2>Recent changes</h2><table><thead><tr><th>When (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody>${state.history
+      .map((h) => `<tr><td>${escape(h.at.replace('T', ' ').slice(0, 16))}</td><td>${escape(h.by)}</td><td>${escape(h.what)}</td></tr>`).join('')}</tbody></table>`
+    : '';
+  const head = `${intro}<section class="card" data-section="slack"><h2>Slack</h2>${install}</section><h2>Notification rules</h2>${table}`;
+  if (!state.editable) return `${head}<p class="error">They cannot be changed here: ${escape(state.reason ?? 'DI Channels does not allow it')}.</p>${history}`;
+  if (!canEdit) return `${head}<p class="muted">Only a person with the admin role of DI Channels (di-channels:admin) in ${escape(org)} changes them here.</p>${history}`;
+  if (state.managed.length === 4) return `${head}<p class="muted">Every rule is set in DI Channels' environment.</p>${history}`;
+
+  const hours = (name: string, current: number) =>
+    `<select name="${name}">${Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === current ? ' selected' : ''}>${hh(h)}</option>`).join('')}</select>`;
+  const check = (name: string, on: boolean, label: string) => `<label><input type="checkbox" name="${name}" value="yes"${on ? ' checked' : ''}> ${label}</label>`;
+  const fields: string[] = [];
+  if (!managed('quiet_hours') && q) {
+    fields.push(`<fieldset><legend>Quiet hours</legend><p>From ${hours('quiet_from', q.from)} until ${hours('quiet_until', q.until)} <span class="muted">(the same hour: no quiet on working days)</span></p>
+<p>${check('weekends', q.weekends, 'Saturday and Sunday are quiet')}</p>
+<p><label>Time zone<br><input type="text" name="time_zone" required maxlength="64" value="${escape(q.time_zone)}" list="time-zones"></label>
+<datalist id="time-zones">${view.timeZones.map((z) => `<option value="${escape(z)}">`).join('')}</datalist></p>
+<p class="muted">A message inside quiet hours waits in Slack until they end.</p></fieldset>`);
+  }
+  if (!managed('approver')) {
+    const current = s.approver ?? null;
+    const people = current && !candidates.some((c) => c.id === current.id) ? [...candidates, { ...current, name: `${current.name} (no DI Decision role)` }] : candidates;
+    const options = [['none', 'nobody'], ...people.map((p) => [p.id, p.name])] as [string, string][];
+    fields.push(`<fieldset><legend>Fallback approver</legend><p><select name="approver">${options.map(([v, l]) => `<option value="${escape(v)}"${v === (current?.id ?? 'none') ? ' selected' : ''}>${escape(l)}</option>`).join('')}</select></p>
+<p class="muted">Gets "waiting for you" when DI Decision names nobody for an item, and the approver's daily digest. Choices are the people of ${escape(org)} with the editor or admin role of DI Decision; they are found in Slack by their e-mail in the suite.</p></fieldset>`);
+  }
+  if (!managed('watch')) {
+    fields.push(`<fieldset><legend>Watched channels</legend><p><input type="text" name="watch" size="60" maxlength="500" value="${escape((s.watch ?? []).join(', '))}" placeholder="C0123ABCD, C0456EFGH"></p>
+<p class="muted">Public channel ids, at most 20 (in Slack: the channel → its details → Channel ID at the bottom). The app must be invited to each channel.</p></fieldset>`);
+  }
+  const sg = s.suggestions ?? { problems: true, decisions: true };
+  fields.push(`<fieldset><legend>Suggestions in watched channels</legend><p>${check('suggest_problems', sg.problems, '"Report it?" for a message about a problem')}</p>
+<p>${check('suggest_decisions', sg.decisions, '"Save decision" for a message stating a decision')}</p></fieldset>`);
+  const form = `<section class="card" data-section="form"><h2>Change the rules</h2><form method="post" action="/admin/o/${escape(org)}/channels/settings">${csrfField(csrf)}<input type="hidden" name="base" value="${escape(s.updated_at ?? '')}">
+${fields.join('\n')}<button type="submit">Save</button></form></section>`;
+  return `${head}${form}<p class="muted">DI Channels checks the rules again and notes each change with your name.</p>${history}`;
 }
 
 /** What the invited person sees after joining. */

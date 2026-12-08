@@ -14,6 +14,7 @@ import { suiteApplications } from './admin/apps.ts';
 import { suiteConnections } from './admin/connections.ts';
 import { applicationConnectionStates, reportingApps } from './admin/connection-states.ts';
 import { operatingModelClient, operatingModelLink } from './admin/operating-model.ts';
+import { channelsSettingsClient, channelsSettingsLink } from './admin/channels-settings.ts';
 import { keycloakDirectory } from './admin/directory.ts';
 import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
@@ -81,6 +82,9 @@ if (keycloakUrl && clientSecret && adminSecret) {
   // AC3: DI Decision's operating model through pdi, only with APP_URL_DI_DECISION and OPERATING_MODEL_SECRET_DI_DECISION.
   const modelLink = operatingModelLink(process.env);
   if (modelLink && 'skipped' in modelLink) app.log.warn(`operating model: ${modelLink.skipped}; the page says DI Decision is not connected`);
+  // AC4: DI Channels' notification rules, only with APP_URL_DI_CHANNELS and CHANNELS_ADMIN_SECRET_DI_CHANNELS.
+  const channelsLink = channelsSettingsLink(process.env);
+  if (channelsLink && 'skipped' in channelsLink) app.log.warn(`channels settings: ${channelsLink.skipped}; the page says DI Channels is not connected`);
   adminRoutes(app, {
     issuer: config.oidcIssuer,
     clientId: 'di-admin',
@@ -102,6 +106,7 @@ if (keycloakUrl && clientSecret && adminSecret) {
     connections,
     connectionStates: applicationConnectionStates({ tools: connections, apps: reporting.apps, log: (msg, fields) => app.log.warn(fields, msg) }),
     ...(modelLink && 'base' in modelLink ? { operatingModel: operatingModelClient(modelLink) } : {}),
+    ...(channelsLink && 'base' in channelsLink ? { channelsSettings: channelsSettingsClient(channelsLink) } : {}),
     allowLocalProviders,
   });
   app.log.info(`admin console: ${publicUrl}/admin`);

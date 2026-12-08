@@ -1,4 +1,4 @@
-import { sign } from '../events/signature.ts';
+import { signedStateClient, type StateClient } from './signed-state.ts';
 import { appUrlVariable, safeBaseUrl } from './apps.ts';
 import { MIN_SECRET_LENGTH } from './connection-states.ts';
 
@@ -15,8 +15,6 @@ import { MIN_SECRET_LENGTH } from './connection-states.ts';
 export const OPERATING_MODEL_PATH = '/api/suite/operating-model';
 export const DECISION_APP = 'di-decision';
 export const SECRET_VARIABLE = 'OPERATING_MODEL_SECRET_DI_DECISION';
-const TIMEOUT_MS = 3000;
-const MAX_BYTES = 256 * 1024;
 
 export interface Person {
   name: string;
@@ -132,86 +130,13 @@ export function parseState(value: unknown, organization: string): { state: Model
   return { state: value as unknown as ModelState };
 }
 
-/** pdi's answer when it did not take the request: its status, and only the problems that are field names it wrote. */
-export type Refused = { refused: number; problems: string[] };
-export type Answer = { state: ModelState } | Refused | { unavailable: string };
+export type { Answer, Refused } from './signed-state.ts';
 
-export interface OperatingModelClient {
-  read(organization: string): Promise<Answer>;
-  write(organization: string, update: { model: Model; base: string | null; by: Person; what: string }): Promise<Answer>;
-}
-
-async function readCapped(res: Response): Promise<string | null> {
-  if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) {
-    await res.body?.cancel();
-    return null;
-  }
-  if (!res.body) return '';
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
+export type OperatingModelClient = StateClient<ModelState, { model: Model; base: string | null; by: Person; what: string }>;
 
 export function operatingModelClient(options: { base: string; secret: string; fetchImpl?: typeof fetch; now?: () => number; timeoutMs?: number }): OperatingModelClient {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const now = options.now ?? Date.now;
-  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
-
-  async function call(method: 'GET' | 'PUT', organization: string, body: string): Promise<Answer> {
-    if (!ORG_ALIAS.test(organization)) return { unavailable: 'the organization alias does not fit the contract' };
-    const path = `${OPERATING_MODEL_PATH}?organization=${encodeURIComponent(organization)}`;
-    const timestamp = String(Math.floor(now() / 1000));
-    const headers: Record<string, string> = {
-      accept: 'application/json', 'x-di-timestamp': timestamp, 'x-di-signature': sign(options.secret, timestamp, `${method}.${path}.${body}`),
-    };
-    if (method === 'PUT') headers['content-type'] = 'application/json';
-    let res: Response;
-    let text: string | null;
-    try {
-      res = await fetchImpl(`${options.base}${path}`, {
-        method, redirect: 'manual', cache: 'no-store', headers, signal: AbortSignal.timeout(timeoutMs), ...(method === 'PUT' ? { body } : {}),
-      });
-      if (res.status >= 300 && res.status < 400) {
-        await res.body?.cancel().catch(() => {});
-        return { unavailable: 'redirect refused' };
-      }
-      text = await readCapped(res);
-    } catch (err) {
-      return { unavailable: (err as Error).name === 'TimeoutError' ? 'no answer in time' : 'DI Decision could not be reached' };
-    }
-    if (text === null) return { unavailable: 'the answer is too large' };
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      value = undefined;
-    }
-    if (res.status === 200) {
-      if (value === undefined) return { unavailable: 'invalid answer (not JSON)' };
-      const parsed = parseState(value, organization);
-      return 'problem' in parsed ? { unavailable: `invalid answer (${parsed.problem})` } : parsed;
-    }
-    if (res.status === 404 && method === 'GET') return { unavailable: 'DI Decision does not offer its operating model to the console' };
-    if (res.status === 401) return { unavailable: 'signature refused' };
-    // pdi's problems are its own short texts about fields; kept only when they look like that, and capped.
-    const given = isObject(value) && Array.isArray(value.problems) ? value.problems : [];
-    const problems = given.filter((p): p is string => typeof p === 'string' && p.length <= 200 && !/[<>]/.test(p)).slice(0, 10);
-    return { refused: res.status, problems };
-  }
-
-  return {
-    read: (organization) => call('GET', organization, ''),
-    write: (organization, update) => call('PUT', organization, JSON.stringify(update)),
-  };
+  return signedStateClient(
+    { path: OPERATING_MODEL_PATH, app: 'DI Decision', notOffered: 'DI Decision does not offer its operating model to the console', parse: parseState },
+    options,
+  );
 }
