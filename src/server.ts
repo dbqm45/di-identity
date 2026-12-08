@@ -13,6 +13,7 @@ import { adminRoutes } from './admin/routes.ts';
 import { suiteApplications } from './admin/apps.ts';
 import { suiteConnections } from './admin/connections.ts';
 import { applicationConnectionStates, reportingApps } from './admin/connection-states.ts';
+import { operatingModelClient, operatingModelLink } from './admin/operating-model.ts';
 import { keycloakDirectory } from './admin/directory.ts';
 import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
@@ -77,6 +78,9 @@ if (keycloakUrl && clientSecret && adminSecret) {
   const connections = suiteConnections(process.env);
   const reporting = reportingApps(connections, process.env);
   for (const problem of reporting.skipped) app.log.warn(`connections state: ${problem}; that application is not asked`);
+  // AC3: DI Decision's operating model through pdi, only with APP_URL_DI_DECISION and OPERATING_MODEL_SECRET_DI_DECISION.
+  const modelLink = operatingModelLink(process.env);
+  if (modelLink && 'skipped' in modelLink) app.log.warn(`operating model: ${modelLink.skipped}; the page says DI Decision is not connected`);
   adminRoutes(app, {
     issuer: config.oidcIssuer,
     clientId: 'di-admin',
@@ -97,6 +101,7 @@ if (keycloakUrl && clientSecret && adminSecret) {
     // The Connections page (step 1): a static catalogue; "Manage in …" links also only from APP_URL_<CLIENT_ID>.
     connections,
     connectionStates: applicationConnectionStates({ tools: connections, apps: reporting.apps, log: (msg, fields) => app.log.warn(fields, msg) }),
+    ...(modelLink && 'base' in modelLink ? { operatingModel: operatingModelClient(modelLink) } : {}),
     allowLocalProviders,
   });
   app.log.info(`admin console: ${publicUrl}/admin`);

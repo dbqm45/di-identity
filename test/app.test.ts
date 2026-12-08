@@ -104,7 +104,7 @@ test('POST /api/events refuses unsigned events and events outside the contract',
 
 test('the vocabulary comes from the pinned contract', () => {
   const v = loadVocabulary();
-  assert.equal(v.contractVersion, '0.34.0');
+  assert.equal(v.contractVersion, '0.36.0');
   assert.ok(v.types.includes('gate.decided'));
   assert.ok(v.sources.includes('pdi'));
 });
