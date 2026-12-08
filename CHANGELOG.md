@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.28] - 2026-12-08
+
+### Added
+
+- **keycloak:** add the device-code CLI client of DI Agent Factory (#37)
+
 ## [0.1.27] - 2026-12-07
 
 ### Added
