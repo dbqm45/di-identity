@@ -81,10 +81,14 @@ jobs:
   # The console's pages in Chromium (docs/plan-admin-console-wyglad.md, step 5): WCAG 2.2 AA with axe-core, no
   # horizontal scrolling at a desktop and a phone width, no console error; screenshots kept as an artifact.
   # Playwright and axe-core live only in browser-test/ (own lockfile), never in the image.
+  # It runs in Playwright's own image (the version in browser-test/package.json): Chromium and its system libraries
+  # are already there, so no apt download (an install from the Ubuntu mirror once outlasted the job).
   browser:
     if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -99,9 +103,6 @@ jobs:
         working-directory: browser-test
       - name: Types of the browser check
         run: npx tsc --noEmit -p browser-test
-      - name: Chromium for Playwright
-        run: npx playwright install --with-deps chromium
-        working-directory: browser-test
       - name: Pages in Chromium
         run: npm test
         working-directory: browser-test
