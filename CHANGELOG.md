@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.34] - 2026-12-09
+
+### Added
+
+- **admin:** open a start page to every member of an organization (#46)
+
 ## [0.1.33] - 2026-12-09
 
 ### Added
