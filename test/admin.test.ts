@@ -1267,9 +1267,86 @@ test('DS-03: a state is an icon and a word; one black button per page where a fo
   const { session } = await signIn(app, issuer);
   const agents = (await app.inject({ url: '/admin/o/acme/agents', headers: { cookie: session } })).body;
   assert.match(agents, /<span class="dis-pill dis-pill--ok"><svg[^>]*aria-hidden="true">[^]*?<\/svg><span>On<\/span><\/span>/);
-  assert.match(agents, /<button type="submit" class="dis-btn--danger">Turn off every agent of acme<\/button>/);
+  assert.match(agents, /<a class="dis-btn dis-btn--danger" href="\/admin\/o\/acme\/agents\/disable-all">Turn off every agent of acme<\/a>/);
   for (const section of ['people', 'invitations']) {
     const body = (await app.inject({ url: `/admin/o/acme/${section}`, headers: { cookie: session } })).body;
     assert.equal([...body.matchAll(/dis-btn--primary/g)].length, 1, section);
   }
+});
+
+// --- Destructive actions asked first (docs/plan-admin-console-wyglad.md, step 2) ---
+
+const confirmOf = (body: string) => /<section class="ac-confirm dis-pop"[\s\S]*?<\/section>/.exec(body)?.[0] ?? '';
+
+test('CF-01: removing a person is a link to a page that asks, names the roles and posts the same form; asking changes nothing', async () => {
+  const { app, issuer, store, people } = setup();
+  const { session } = await signIn(app, issuer);
+  const list = await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session } });
+  assert.match(list.body, /<a class="dis-btn dis-btn--danger" href="\/admin\/o\/acme\/people\/p-ola\/remove">Remove from acme<\/a>/);
+  assert.match(list.body, /<a class="ac-role-x" href="\/admin\/o\/acme\/people\/p-ola\/revoke\?role=di-release%3Aeditor" title="Take this role away" aria-label="Take di-release:editor away">×<\/a>/);
+  assert.doesNotMatch(list.body, /action="[^"]*\/(remove|revoke)"/);
+  const ask = await app.inject({ url: '/admin/o/acme/people/p-ola/remove', headers: { cookie: session } });
+  assert.equal(ask.statusCode, 200);
+  const box = confirmOf(ask.body);
+  assert.match(box, /<h1>Remove Ola Test from acme\?<\/h1>/);
+  assert.match(box, /Ola Test loses every role in acme: di-release:editor\./);
+  assert.match(box, /<form method="post" action="\/admin\/o\/acme\/people\/p-ola\/remove"><input type="hidden" name="csrf" value="[^"]+"><div class="ac-confirm__actions"><a class="dis-btn" href="\/admin\/o\/acme\/people">Cancel<\/a><button type="submit" class="dis-btn--danger-solid">Remove from acme<\/button><\/div><\/form>/);
+  assert.match(plain(ask.body), /<a class="dis-snav is-active" aria-current="page" href="\/admin\/o\/acme\/people">/);
+  assert.equal(store.events.length, 0, 'asking writes nothing to the change log');
+  assert.ok(people.get('acme')!.some((p) => p.id === 'p-ola'), 'asking removes nobody');
+  assert.equal((await post(app, '/admin/o/acme/people/p-ola/remove', session!, { csrf: csrfOf(box) })).statusCode, 303);
+  assert.deepEqual(store.events.map((e) => e.kind), ['person_removed']);
+});
+
+test('CF-02: a role taken away is asked with its application; refusals come before the question', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const get = (url: string, cookie = session) => app.inject({ url, headers: cookie ? { cookie } : {} });
+  const ask = await get('/admin/o/acme/people/p-ola/revoke?role=di-release%3Aeditor');
+  const box = confirmOf(ask.body);
+  assert.match(box, /<h1>Take di-release:editor away from Ola Test\?<\/h1>/);
+  assert.match(box, /DI Release no longer gives Ola Test the editor role in acme from their next sign-in\./);
+  assert.match(box, /<input type="hidden" name="role" value="di-release:editor">/);
+  assert.equal((await get('/admin/o/acme/people/p-ola/revoke?role=di-release%3Aviewer')).statusCode, 404, 'a role not held');
+  assert.equal((await get('/admin/o/acme/people/p-ola/revoke?role=%3Cscript%3E')).statusCode, 400);
+  assert.equal((await get(`/admin/o/acme/people/${ADMIN_SUB}/revoke?role=di-admin%3Aadmin`)).statusCode, 409, 'the last admin');
+  assert.equal((await get(`/admin/o/acme/people/${ADMIN_SUB}/remove`)).statusCode, 409);
+  assert.equal((await get('/admin/o/acme/people/p-gx/remove')).statusCode, 404, "another organization's person");
+  assert.equal((await get('/admin/o/globex/people/p-gx/remove')).statusCode, 404, 'not an organization of the session');
+  const anonymous = await get('/admin/o/acme/people/p-ola/remove', '');
+  assert.equal(anonymous.statusCode, 302);
+  assert.equal(anonymous.headers.location, '/admin/login');
+});
+
+test('CF-03: invitations, the sign-in and every agent are asked first too', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const get = (url: string) => app.inject({ url, headers: { cookie: session } });
+  const created = await post(app, '/admin/o/acme/invitations', session!, { csrf: csrfOf((await get('/admin/o/acme/invitations')).body), role: 'di-release:viewer' });
+  const id = /data-invitation="([^"]+)"/.exec(created.body)?.[1] ?? '';
+  assert.match(created.body, new RegExp(`<a class="dis-btn dis-btn--danger" href="/admin/o/acme/invitations/${id}/revoke" data-invitation="${id}">Revoke</a>`));
+  const invitation = confirmOf((await get(`/admin/o/acme/invitations/${id}/revoke`)).body);
+  assert.match(invitation, /<h1>Revoke this invitation\?<\/h1>[\s\S]*It was for di-release:viewer, created by Adm Test\./);
+  assert.equal((await post(app, `/admin/o/acme/invitations/${id}/revoke`, session!, { csrf: csrfOf(invitation) })).statusCode, 303);
+  assert.equal((await get(`/admin/o/acme/invitations/${id}/revoke`)).statusCode, 404, 'a revoked one');
+  assert.equal((await get('/admin/o/acme/invitations/not-a-uuid/revoke')).statusCode, 404);
+  assert.equal((await get('/admin/o/acme/sign-in/remove')).statusCode, 404, 'no sign-in of its own');
+  const agents = confirmOf((await get('/admin/o/acme/agents/disable-all')).body);
+  assert.match(agents, /<h1>Turn off every agent of acme\?<\/h1>[\s\S]*1 agent is on now: agent-tomasz-acme\./);
+  assert.match(agents, /<form method="post" action="\/admin\/o\/acme\/agents\/disable-all">/);
+});
+
+test('CF-04: removing a type rule of the operating model is asked with the base the form will send', async () => {
+  const { open, app, session, decision } = await modelSetup(MODEL);
+  assert.match((await open()).body, /<a class="dis-btn dis-btn--danger" href="\/admin\/o\/acme\/operating-model\/remove\?type=gate\.b3">Remove this rule<\/a>/);
+  const get = (url: string) => app.inject({ url, headers: { cookie: session } });
+  const box = confirmOf((await get('/admin/o/acme/operating-model/remove?type=gate.b3')).body);
+  assert.match(box, /<h1>Remove the rule for gate\.b3\?<\/h1>/);
+  assert.match(box, /<input type="hidden" name="type" value="gate\.b3"><input type="hidden" name="base" value="2026-12-08T09:00:00Z">/);
+  assert.equal(decision.s.writes.length, 0, 'asking sends nothing to DI Decision');
+  assert.equal((await get('/admin/o/acme/operating-model/remove?type=gate.none')).statusCode, 404);
+  assert.equal((await post(app, '/admin/o/acme/operating-model/remove', session, { csrf: csrfOf(box), type: 'gate.b3', base: '2026-12-08T09:00:00Z' })).statusCode, 303);
+  assert.deepEqual(decision.s.model!.types, {});
+  const viewer = await modelSetup(MODEL, {}, ['di-admin:admin', 'di-decision:viewer']);
+  assert.equal((await viewer.app.inject({ url: '/admin/o/acme/operating-model/remove?type=gate.b3', headers: { cookie: viewer.session } })).statusCode, 403);
 });

@@ -119,6 +119,11 @@ td button, .inline button { height: var(--control-h-min); padding: 0 var(--space
 .dis-btn--ghost:hover { background: var(--nav-active); }
 .dis-btn--danger { color: var(--problem); border-color: var(--problem-line); }
 .dis-btn--danger:hover { background: var(--problem-bg); }
+.dis-btn--danger-solid { background: var(--problem); color: var(--card); border-color: var(--problem); }
+.dis-btn--danger-solid:hover { background: var(--problem); filter: brightness(.92); }
+a.dis-btn { text-decoration: none; }
+.ac-role-x { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: var(--radius-sm); color: var(--muted); text-decoration: none; font-size: 14px; line-height: 1; }
+.ac-role-x:hover { color: var(--problem); background: var(--problem-bg); }
 
 /* ---------- Page content: the console's plain markup in the suite's shapes ---------- */
 .ac-content h1 { margin: 4px 0 var(--space-4); font-size: var(--text-page-title-size); font-weight: var(--text-page-title-weight); line-height: var(--text-page-title-leading); letter-spacing: var(--text-page-title-tracking); }
@@ -152,6 +157,13 @@ section.tool table { width: 100%; }
 .cards { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: 0 0 var(--space-4); }
 .cards > section.card { flex: 1 1 280px; margin: 0; }
 .toggle { margin: 0 0 var(--space-3); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---------- A destructive action asked first ---------- */
+.ac-confirm { max-width: 560px; margin: var(--space-8) 0; }
+.ac-confirm__card { padding: var(--space-6); }
+.ac-confirm h1 { margin: 0 0 var(--space-3); font-size: var(--text-card-title-size); font-weight: var(--text-card-title-weight); line-height: var(--text-card-title-leading); }
+.ac-confirm form { margin: var(--space-4) 0 0; }
+.ac-confirm__actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 
 /* ---------- Pages outside the shell (sign-in refusals, joined) ---------- */
 .ac-solo { max-width: 520px; margin: 12vh auto; padding: 0 var(--space-6); }
