@@ -41,6 +41,7 @@ const ICONS = {
   channels: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/>',
   log: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   chevron: '<path d="m8 10 4 4 4-4"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   grid: '<circle cx="5" cy="5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="19" cy="5" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="5" cy="19" r="1.6"/><circle cx="12" cy="19" r="1.6"/><circle cx="19" cy="19" r="1.6"/>',
   ok: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   waiting: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -133,15 +134,19 @@ export function page(ctx: PageContext, body: string): string {
     : `<div class="dis-ws">${wsInner}</div>`;
   const here = ctx.section === 'home' ? 'Home' : (NAV.flatMap((g) => g.items).find(([s]) => s === ctx.section)?.[1] ?? '');
   const product = ctx.section === 'home' ? 'DI Suite' : 'Admin Console';
+  // On a phone the menu folds under a Menu button: a checkbox and its label, no script (console.css).
   return `${head(`${here} · ${ctx.org} · ${product}`)}<body><div class="ac-shell">
 <aside class="dis-sidebar">
-<div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">${product}</span><span class="dis-sidebar__app-code">${ctx.section === 'home' ? 'Start' : 'DI Suite'}</span></span></div>
+<input type="checkbox" id="ac-menu" class="ac-menu-toggle">
+<div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">${product}</span><span class="dis-sidebar__app-code">${ctx.section === 'home' ? 'Start' : 'DI Suite'}</span></span><label for="ac-menu" class="dis-iconbtn ac-menu-button" title="Menu">${svg(ICONS.menu)}<span class="ac-visually-hidden">Menu</span></label></div>
+<div class="ac-menu">
 ${ws}
 ${groups}
 ${isAdmin && ctx.connected?.length ? connectedSection(org, ctx.connected) : ''}
 <div class="ac-sidebar__spacer"></div>
 <div class="dis-sidebar__user"><span class="dis-avatar dis-avatar--me" aria-hidden="true">${escape(initials(ctx.session.name))}</span><span class="dis-sidebar__user-text"><span class="dis-sidebar__user-name">${escape(ctx.session.name)}</span><span class="dis-sidebar__user-role">${isAdmin ? 'Admin' : 'Member'}</span></span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit" class="dis-btn--ghost">Sign out</button></form></div>
+</div>
 </aside>
 <main class="ac-main"><div class="ac-card">
 <header class="dis-topbar"><nav class="dis-crumbs" aria-label="Breadcrumb">${product}<span class="dis-crumbs__sep">/</span>${org}<span class="dis-crumbs__sep">/</span><span class="dis-crumbs__here" aria-current="page">${here}</span></nav>

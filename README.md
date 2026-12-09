@@ -83,7 +83,8 @@ swojego tokenu; agent nie dostaje sesji; ostatni administrator organizacji nie o
 Sesje w Postgresie (`admin_sessions`, tylko skrót ciasteczka, 12 h); każda zmiana wymaga tokenu formularza i nagłówka
 Origin z tej konsoli. Działanie usuwające najpierw pyta na osobnej stronie (GET pod ten sam adres). Strony bez
 JavaScriptu, w wyglądzie suity: tokeny przypięte z `dbqm45/di-contract` `design/` (`tools/design-pin.json`,
-`npm run design:sync`/`design:check`), Inter i jeden arkusz z `/admin/assets/` ([plan](docs/plan-admin-console-wyglad.md)).
+`npm run design:sync`/`design:check`), Inter i jeden arkusz z `/admin/assets/` ([plan](docs/plan-admin-console-wyglad.md)). Na telefonie (poniżej 1024 px) menu boczne
+zwija się pod przycisk Menu (pole wyboru z etykietą, bez skryptu); na szerszym ekranie jest zawsze otwarte.
 
 Zmiany robi konto usługowe `di-identity`. Najmniejszy zestaw ról, który przechodzi test na Keycloak 26.4.7
 (2026-11-25): `view-users`, `query-users`, `manage-users`, `view-clients`, `manage-clients` i **`manage-realm`** —
