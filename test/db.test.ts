@@ -14,7 +14,7 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
   try {
     await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, schema_migrations');
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql']);
+    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql']);
     const store = postgresEventStore(pool);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), true);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), false);
@@ -22,7 +22,7 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
     assert.deepEqual(rows, [{ type: 'gate.decided', payload: { change: 'CHG-1' } }]);
     // The admin console's store (docs/plan-admin-console.md): sessions by hash, expired ones gone, the log per organization.
     const admin = postgresAdminStore(pool);
-    const session = { sub: 's-1', name: 'Adm', organizations: ['acme'], csrf: 'c', expiresAt: new Date(Date.now() + 60_000) };
+    const session = { sub: 's-1', name: 'Adm', organizations: ['acme'], memberOf: ['acme', 'globex'], csrf: 'c', expiresAt: new Date(Date.now() + 60_000) };
     await admin.saveSession('h-1', session);
     await admin.saveSession('h-old', { ...session, expiresAt: new Date(Date.now() - 1000) });
     assert.deepEqual(await admin.session('h-1'), session);

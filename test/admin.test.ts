@@ -12,6 +12,7 @@ import type { Model, ModelState, OperatingModelClient } from '../src/admin/opera
 import type { ChannelsClient, ChannelsState, ChannelsUpdate } from '../src/admin/channels-settings.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
+import { joinedPage } from '../src/admin/pages.ts';
 import { buildApp } from '../src/app.ts';
 import { createVerifier } from '../src/auth/oidc.ts';
 import { loadVocabulary } from '../src/events/envelope.ts';
@@ -189,7 +190,7 @@ test('AC-01: the console needs a session; sign-in goes to the suite with PKCE, f
   assert.match(String(cookie), /Path=\/admin\/callback/);
 });
 
-test('AC-02: an admin of the organization signs in and lands on its people; the session is stored only as a hash', async () => {
+test('AC-02: an admin of the organization signs in and lands on its start page; the session is stored only as a hash', async () => {
   const { app, issuer, store } = setup();
   const { back, session } = await signIn(app, issuer);
   assert.equal(back.statusCode, 302);
@@ -197,7 +198,7 @@ test('AC-02: an admin of the organization signs in and lands on its people; the 
   assert.ok(session);
   assert.equal(issuer.state.forms.at(-1)?.get('client_secret'), 'dummy-admin-secret');
   const home = await app.inject({ url: '/admin', headers: { cookie: session } });
-  assert.equal(home.headers.location, '/admin/o/acme/people');
+  assert.equal(home.headers.location, '/admin/o/acme');
   const page = await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session } });
   assert.equal(page.statusCode, 200);
   assert.match(page.body, /Ola Test/);
@@ -209,12 +210,19 @@ test('AC-02: an admin of the organization signs in and lands on its people; the 
   assert.ok(!JSON.stringify(store.sessions).includes(id), 'the cookie value itself is never stored');
 });
 
-test('AC-03: without di-admin:admin, or as a person of no organization, the console refuses', async () => {
+test('AC-03: without di-admin:admin a member gets only the start page; a person of no organization is refused', async () => {
   const { app, issuer } = setup();
   issuer.state.next = adminToken([]);
   const noRole = await signIn(app, issuer);
-  assert.equal(noRole.back.statusCode, 403);
-  assert.equal(noRole.session, undefined);
+  assert.equal(noRole.back.statusCode, 302);
+  for (const section of ['people', 'invitations', 'sign-in', 'agents', 'apps', 'connections', 'operating-model', 'channels', 'log', 'people/p-ola/remove']) {
+    const res = await app.inject({ url: `/admin/o/acme/${section}`, headers: { cookie: noRole.session! } });
+    assert.equal(res.statusCode, 403, section);
+    assert.match(res.body, /admin role of DI Admin Console \(di-admin:admin\) in acme\. <a href="\/admin\/o\/acme">Back to the start page<\/a>/);
+  }
+  const csrf = csrfOf((await app.inject({ url: '/admin/o/acme', headers: { cookie: noRole.session! } })).body);
+  assert.ok(csrf, 'the start page has the sign-out form');
+  assert.equal((await post(app, '/admin/o/acme/people/p-ola/remove', noRole.session!, { csrf })).statusCode, 404, 'no change without the admin role');
   issuer.state.next = adminToken(['admin'], []);
   const noOrg = await signIn(app, issuer);
   assert.equal(noOrg.back.statusCode, 403);
@@ -233,10 +241,14 @@ test('AC-03b: roles per organization: the console opens only the organizations w
   const { back, session } = await signIn(app, issuer);
   assert.equal(back.statusCode, 302);
   assert.equal((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session! } })).statusCode, 200);
-  assert.equal((await app.inject({ url: '/admin/o/globex/people', headers: { cookie: session! } })).statusCode, 404);
-  // An admin of no organization of the token gets no session.
+  assert.equal((await app.inject({ url: '/admin/o/globex/people', headers: { cookie: session! } })).statusCode, 403, 'a member of globex, not its admin');
+  assert.equal((await app.inject({ url: '/admin/o/globex', headers: { cookie: session! } })).statusCode, 200, "globex's start page");
+  assert.equal((await app.inject({ url: '/admin/o/initech', headers: { cookie: session! } })).statusCode, 404);
+  // An admin of no organization of the token gets the start page of the ones they are in, and no console page.
   issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub: ADMIN_SUB, name: 'Adm Test', resource_access: {}, organization: { globex: { groups: [] } } });
-  assert.equal((await signIn(app, issuer)).back.statusCode, 403);
+  const member = await signIn(app, issuer);
+  assert.equal((await app.inject({ url: '/admin', headers: { cookie: member.session! } })).headers.location, '/admin/o/globex');
+  assert.equal((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: member.session! } })).statusCode, 404);
 });
 
 test('AC-04: another organization is not there: pages and changes answer 404', async () => {
@@ -530,9 +542,10 @@ test("AC-30: the Applications page is for an admin of the organization only; ano
   const { session } = await signIn(app, issuer);
   assert.equal((await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).statusCode, 200);
   assert.equal((await app.inject({ url: '/admin/o/globex/apps', headers: { cookie: session } })).statusCode, 404);
-  // A member without di-admin:admin, and an agent even with that role, get no session at all.
+  // A member without di-admin:admin has the start page, not this one; an agent even with that role gets no session.
   issuer.state.next = adminToken(['viewer']);
-  assert.equal((await signIn(app, issuer)).back.statusCode, 403);
+  const member = await signIn(app, issuer);
+  assert.equal((await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: member.session! } })).statusCode, 403);
   issuer.state.next = token({ aud: ['di-admin'], azp: 'agent-x-acme', sub: 'agent-sub', kind: 'agent', owner: ADMIN_SUB, organization: ['acme'], resource_access: { 'di-admin': { roles: ['admin'] } } });
   const agent = await signIn(app, issuer);
   assert.equal(agent.back.statusCode, 403);
@@ -639,7 +652,8 @@ test("AC-35: the Connections page is for an admin of the organization only; anot
   assert.match(plain(res.body), /<a class="dis-snav" href="\/admin\/o\/acme\/apps"><span class="dis-snav__label">Applications<\/span><\/a><a class="dis-snav is-active" aria-current="page" href="\/admin\/o\/acme\/connections"><span class="dis-snav__label">Connections<\/span><\/a><a class="dis-snav" href="\/admin\/o\/acme\/operating-model"><span class="dis-snav__label">Operating model<\/span><\/a><a class="dis-snav" href="\/admin\/o\/acme\/channels"><span class="dis-snav__label">Channels<\/span><\/a><\/nav><div class="dis-sidebar__rule"><\/div><nav class="dis-sidebar__group" aria-label="Log"><a class="dis-snav" href="\/admin\/o\/acme\/log">/);
   assert.equal((await app.inject({ url: '/admin/o/globex/connections', headers: { cookie: session } })).statusCode, 404);
   issuer.state.next = adminToken(['viewer']);
-  assert.equal((await signIn(app, issuer)).back.statusCode, 403);
+  const member = await signIn(app, issuer);
+  assert.equal((await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: member.session! } })).statusCode, 403);
   issuer.state.next = token({ aud: ['di-admin'], azp: 'agent-x-acme', sub: 'agent-sub', kind: 'agent', owner: ADMIN_SUB, organization: ['acme'], resource_access: { 'di-admin': { roles: ['admin'] } } });
   const agent = await signIn(app, issuer);
   assert.equal(agent.back.statusCode, 403);
@@ -1349,4 +1363,59 @@ test('CF-04: removing a type rule of the operating model is asked with the base 
   assert.deepEqual(decision.s.model!.types, {});
   const viewer = await modelSetup(MODEL, {}, ['di-admin:admin', 'di-decision:viewer']);
   assert.equal((await viewer.app.inject({ url: '/admin/o/acme/operating-model/remove?type=gate.b3', headers: { cookie: viewer.session } })).statusCode, 403);
+});
+
+// --- The suite's start page (docs/plan-admin-console-wyglad.md, decision 6) ---
+
+const sectionOf = (body: string, name: string) => new RegExp(`<div class="ac-apps" data-section="${name}">([\\s\\S]*?)</div>\\n`).exec(body)?.[1] ?? '';
+
+test('HM-01: an admin lands on the start page: Admin Console among their apps, the rest of the suite without access', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme', headers: { cookie: session } });
+  assert.equal(res.statusCode, 200);
+  const body = plain(res.body);
+  assert.match(body, /<title>Home · acme · DI Suite<\/title>/);
+  assert.match(body, /<h1>Welcome, Adm<\/h1>/);
+  assert.match(body, /<a class="dis-snav is-active" aria-current="page" href="\/admin\/o\/acme"><span class="dis-snav__label">Home<\/span><\/a>/);
+  assert.match(body, /<div class="dis-sidebar__label">Organization<\/div>/, 'an admin keeps the console in the menu');
+  assert.match(body, /<span class="dis-sidebar__user-role">Admin<\/span>/);
+  const yours = sectionOf(body, 'yours');
+  assert.match(yours, /<a class="ac-app" data-app="di-admin" href="\/admin\/o\/acme\/people">[\s\S]*?<span class="dis-tag">admin<\/span>/);
+  assert.doesNotMatch(yours, /data-app="di-release"/);
+  assert.match(sectionOf(body, 'more'), /<div class="ac-app is-locked" data-app="di-release">[\s\S]*?<span class="ac-app__note">No access<\/span>/);
+});
+
+test('HM-02: a member without the admin role sees their apps with links from configuration, no console menu, nothing turned off', async () => {
+  const applications = suiteApplications(loadSuite(), { APP_URL_DI_RELEASE: 'https://shipscope.example.com/' });
+  const { app, issuer, store } = setup({ applications });
+  store.off.add('acme\nsprintdeck');
+  issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub: 'p-ola', name: 'Ola Test', resource_access: {}, organization: { acme: { groups: [] } } });
+  const { back, session } = await signIn(app, issuer);
+  assert.equal(back.statusCode, 302);
+  assert.equal((await app.inject({ url: '/admin', headers: { cookie: session! } })).headers.location, '/admin/o/acme');
+  const res = await app.inject({ url: '/admin/o/acme?url=https://evil.example', headers: { cookie: session!, host: 'evil.example' } });
+  const body = plain(res.body);
+  assert.doesNotMatch(body, /evil/);
+  assert.match(body, /<h1>Welcome, Ola<\/h1>/);
+  assert.match(sectionOf(body, 'yours'), /^<a class="ac-app" data-app="di-release" href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer">[\s\S]*?<span class="dis-tag">editor<\/span>[\s\S]*?<\/a>$/);
+  const more = sectionOf(body, 'more');
+  assert.match(more, /data-app="di-admin"[\s\S]*?No access/, 'the console is no app of hers');
+  assert.doesNotMatch(more, /href=/);
+  assert.doesNotMatch(body, /data-app="sprintdeck"/, 'an application turned off in the organization is left out');
+  assert.doesNotMatch(body, /dis-sidebar__label">(Organization|Suite)</);
+  assert.doesNotMatch(body, /href="\/admin\/o\/acme\/people"/);
+  assert.match(body, /<span class="dis-sidebar__user-role">Member<\/span>/);
+  assert.match(body, /<form class="inline" method="post" action="\/admin\/logout">/);
+  assert.equal((await app.inject({ url: '/admin/o/globex', headers: { cookie: session! } })).statusCode, 404);
+});
+
+test('HM-03: a member of no role yet is told whom to ask; the joined page leads to the start page', async () => {
+  const { app, issuer, people } = setup();
+  people.get('acme')!.push({ id: 'p-new2', name: 'Nowy Ktoś', email: 'nowy@acme.test', roles: [], legacyRoles: [] });
+  issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub: 'p-new2', name: 'Nowy Ktoś', resource_access: {}, organization: { acme: { groups: [] } } });
+  const { session } = await signIn(app, issuer);
+  const body = (await app.inject({ url: '/admin/o/acme', headers: { cookie: session! } })).body;
+  assert.match(body, /You hold no role in acme yet: ask an administrator of acme for one\./);
+  assert.match(joinedPage('acme', ['di-release:viewer']), /<a class="dis-btn dis-btn--primary" href="\/admin">Open your start page<\/a>/);
 });

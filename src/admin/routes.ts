@@ -4,7 +4,7 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, confirmBody, type Confirmation, type OperatingModelView, type ChannelsView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, confirmBody, homeBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView } from './pages.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
@@ -210,12 +210,14 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     // docs/plan-role-per-organizacja.md; while the suite moves over, a token without them falls back to the realm-wide role).
     const administered = identity.kind === 'person' ? identity.organizations.filter((o) => rolesIn(identity, o).includes('admin')) : [];
     if (identity.kind === 'person' && !identity.organizations.length) return html(reply, 403, refusal('Your suite account is in no organization.'));
-    if (!administered.length) {
+    // Every person of an organization gets the suite's start page (decision 6); only a person is signed in here.
+    const memberOf = identity.kind === 'person' ? identity.organizations.filter((o) => ORG.test(o)) : [];
+    if (!memberOf.length) {
       return html(reply, 403, refusal('The admin console is for people with the admin role of DI Admin Console (di-admin:admin) in their organization.'));
     }
     const id = random();
     await input.store.saveSession(sha256(id), {
-      sub: identity.sub, name: identity.name, organizations: administered.filter((o) => ORG.test(o)), csrf: random(), expiresAt: new Date(now() + SESSION_TTL_MS),
+      sub: identity.sub, name: identity.name, organizations: administered.filter((o) => ORG.test(o)), memberOf, csrf: random(), expiresAt: new Date(now() + SESSION_TTL_MS),
     });
     reply.header('set-cookie', `${ADMIN_SESSION_COOKIE}=${id}; Path=/admin; Max-Age=${SESSION_TTL_MS / 1000}; HttpOnly; SameSite=Lax${secure}`);
     return reply.redirect('/admin');
@@ -238,7 +240,29 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   app.get('/admin', async (request, reply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
-    return reply.redirect(`/admin/o/${found.session.organizations[0]}/people`);
+    const home = memberOrgs(found.session)[0];
+    return home ? reply.redirect(`/admin/o/${home}`) : html(reply, 403, refusal('Your suite account is in no organization.'));
+  });
+
+  /**
+   * The suite's start page (docs/plan-admin-console-wyglad.md, decision 6) for every member of the organization: the
+   * applications turned on there where the person holds a role (roles read from the directory, not from the session),
+   * and the rest of them without access. Links only from APP_URL_…; it shows and changes nothing else.
+   */
+  app.get('/admin/o/:org', async (request, reply) => {
+    const found = await sessionOf(request);
+    if (!found) return reply.redirect('/admin/login');
+    const org = (request.params as { org: string }).org;
+    if (!memberOrgs(found.session).includes(org)) return html(reply, 404, refusal('No such organization.'));
+    const [people, { on }] = await Promise.all([input.directory.people(org), onIn(org)]);
+    const roles = people.find((p) => p.id === found.session.sub)?.roles ?? [];
+    const isAdmin = found.session.organizations.includes(org);
+    const apps: HomeApp[] = input.applications.filter((a) => on.has(a.clientId)).map((a) => {
+      const own = roles.filter((r) => r.startsWith(`${a.clientId}:`)).map((r) => r.slice(a.clientId.length + 1));
+      const url = a.clientId === 'di-admin' ? (isAdmin ? `/admin/o/${org}/people` : null) : a.url;
+      return { clientId: a.clientId, name: a.name, description: a.description, roles: own, url };
+    });
+    return html(reply, 200, page({ session: found.session, org, section: 'home', apps: input.applications }, homeBody(org, found.session.name, apps)));
   });
 
   /** What the organization has on (every application unless an admin turned it off), and the products limited to those. */
@@ -249,11 +273,19 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   };
   const nameOf = (clientId: string) => input.applications.find((a) => a.clientId === clientId)?.name ?? clientId;
 
+  /** Where the person may open the start page: every organization they are a member of (and administer). */
+  const memberOrgs = (session: AdminSession) => [...new Set([...(session.memberOf ?? []), ...session.organizations])];
+  /** A console page of an organization this person is only a member of: the admin role is missing, not the organization. */
+  const notAdmin = (reply: FastifyReply, session: AdminSession, org: string) =>
+    memberOrgs(session).includes(org)
+      ? html(reply, 403, refusal(`This page is for people with the admin role of DI Admin Console (di-admin:admin) in ${org}. <a href="/admin/o/${org}">Back to the start page</a>.`, true))
+      : html(reply, 404, refusal('No such organization.'));
+
   const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
-    if (!found.session.organizations.includes(org)) return html(reply, 404, refusal('No such organization.'));
+    if (!found.session.organizations.includes(org)) return notAdmin(reply, found.session, org);
     const ctx = { session: found.session, org, section, apps: input.applications };
     if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), (await onIn(org)).products, found.session.csrf)));
     if (section === 'invitations') {
@@ -750,7 +782,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const found = await sessionOf(request);
       if (!found) return reply.redirect('/admin/login');
       const org = (request.params as { org: string }).org;
-      if (!found.session.organizations.includes(org)) return html(reply, 404, refusal('No such organization.'));
+      if (!found.session.organizations.includes(org)) return notAdmin(reply, found.session, org);
       const built = await build(org, found.session, request);
       if ('status' in built) return html(reply, built.status, refusal(built.message));
       return html(reply, 200, page({ session: found.session, org, section, apps: input.applications }, confirmBody(built, found.session.csrf)));
