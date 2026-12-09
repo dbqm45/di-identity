@@ -5,6 +5,7 @@ import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
 import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, type OperatingModelView, type ChannelsView } from './pages.ts';
+import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
@@ -112,7 +113,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     reply
       .code(status)
       .header('content-type', 'text/html; charset=utf-8')
-      .header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+      .header('content-security-policy', "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
       .header('x-content-type-options', 'nosniff')
       .header('referrer-policy', 'same-origin')
       .header('cache-control', 'no-store')
@@ -222,6 +223,18 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
 
   // --- pages ---
 
+  // The stylesheet (its name carries a hash of its content) and the fonts: public, cached for good.
+  app.get('/admin/assets/:name', async (request, reply) => {
+    const asset = CONSOLE_ASSETS.assets.get((request.params as { name: string }).name);
+    if (!asset) return reply.code(404).header('content-type', 'text/plain; charset=utf-8').send('Not found');
+    return reply
+      .header('content-type', asset.type)
+      .header('cache-control', 'public, max-age=31536000, immutable')
+      .header('x-content-type-options', 'nosniff')
+      .header('cross-origin-resource-policy', 'same-origin')
+      .send(asset.body);
+  });
+
   app.get('/admin', async (request, reply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
@@ -241,7 +254,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
     if (!found.session.organizations.includes(org)) return html(reply, 404, refusal('No such organization.'));
-    const ctx = { session: found.session, org, section };
+    const ctx = { session: found.session, org, section, apps: input.applications };
     if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), (await onIn(org)).products, found.session.csrf)));
     if (section === 'invitations') {
       return html(reply, 200, page(ctx, invitationsBody(org, await input.store.invitations(org), (await onIn(org)).products, found.session.csrf, new Date(now()))));

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { bumpKind, changelogEntry, insertEntry, lintMessage, nextVersion, releaseNotes } from '../scripts/lib/conventional.ts';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readPin } from '../tools/sync-contract.ts';
+import { FILES, designDifferences, readDesignPin } from '../tools/sync-design.ts';
 
 test('Conventional Commits titles', () => {
   assert.deepEqual(lintMessage('feat(api): add the change list'), []);
@@ -34,4 +37,22 @@ test('the contract pin names di-contract and a version', () => {
   assert.deepEqual(readPin(), { repo: 'dbqm45/di-contract', version: '0.37.0' });
   const { version } = JSON.parse(readFileSync('contract/contract.json', 'utf8')) as { version: string };
   assert.equal(version, readPin().version);
+});
+
+test('the design pin names di-contract and a full commit; src/admin/design/ is checked file by file', () => {
+  const pin = readDesignPin();
+  assert.equal(pin.repo, 'dbqm45/di-contract');
+  assert.match(pin.commit, /^[0-9a-f]{40}$/);
+  const dir = mkdtempSync(join(tmpdir(), 'design-pin-'));
+  const write = (value: unknown) => {
+    writeFileSync(join(dir, 'pin.json'), JSON.stringify(value));
+    return () => readDesignPin(join(dir, 'pin.json'));
+  };
+  assert.throws(write({ repo: 'dbqm45/di-contract', commit: 'main' }), /40-character/);
+  assert.throws(write({ repo: 'dbqm45/di-contract', commit: pin.commit, version: '1' }), /exactly two keys/);
+  const source = mkdtempSync(join(tmpdir(), 'design-src-'));
+  for (const f of FILES) writeFileSync(join(source, f), readFileSync(join('src/admin/design', f)));
+  assert.deepEqual(designDifferences(source), []);
+  writeFileSync(join(source, 'tokens.css'), ':root{}');
+  assert.deepEqual(designDifferences(source), ['differs: src/admin/design/tokens.css']);
 });

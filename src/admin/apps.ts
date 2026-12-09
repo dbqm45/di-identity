@@ -34,6 +34,8 @@ export interface Application {
   /** Public clients that sign people in for this application (their tokens carry only its roles). */
   alsoVia: { clientId: string; name: string; description: string }[];
   settings: SettingsLink;
+  /** The application's own address for the console's app switcher: its APP_URL_… when it has a web page there, else null. */
+  url: string | null;
   /** Service connections through DI Identity: what this application may read elsewhere, and who reads from it. */
   reads: ServiceConnection[];
   readBy: ServiceConnection[];
@@ -44,7 +46,7 @@ const SETTINGS: Record<string, { path: string; note?: string } | { none: string 
   'di-release': { path: '/', note: 'Settings belong to a ShipScope workspace: open the workspace, then Settings.' },
   'di-release-control': { path: '/settings' },
   'di-definition': { path: '/#/settings' },
-  'di-decision': { none: "pdi's console runs only on each person's own computer (127.0.0.1, DA4): open it there." },
+  'di-decision': { none: "DI Decision's console has its own address (DECIDE_DOMAIN in di-deploy) or runs on a person's own computer; its settings are in its configuration." },
   'di-channels': { none: 'DI Channels has no settings page: it is set up in the Slack app and in its own configuration.' },
   'di-admin': { self: true },
 };
@@ -81,6 +83,15 @@ export function settingsOf(clientId: string, env: NodeJS.ProcessEnv): SettingsLi
   return base ? { kind: 'link', url: `${base}${known.path}`, ...note } : { kind: 'unset', variable, ...note };
 }
 
+/** An application's web address for the app switcher: only for applications whose APP_URL_… is a page (not DI Decision's receiver). */
+export function appUrlOf(clientId: string, env: NodeJS.ProcessEnv): string | null {
+  const known = SETTINGS[clientId] ?? { path: '/' };
+  if ('self' in known) return '/admin';
+  if ('none' in known) return null;
+  const base = safeBaseUrl(env[appUrlVariable(clientId)]);
+  return base ? `${base}/` : null;
+}
+
 /** The product clients of the suite (never di-identity itself), with their service connections and settings links. */
 export function suiteApplications(suite: SuiteConfig, env: NodeJS.ProcessEnv, self = 'di-identity'): Application[] {
   const nameOf = (clientId: string) => suite.clients.find((c) => c.clientId === clientId)?.name ?? clientId;
@@ -99,6 +110,7 @@ export function suiteApplications(suite: SuiteConfig, env: NodeJS.ProcessEnv, se
       roles: [...c.roles],
       alsoVia: (suite.publicClients ?? []).filter((p) => p.audience === c.clientId).map((p) => ({ clientId: p.clientId, name: p.name, description: p.description ?? '' })),
       settings: settingsOf(c.clientId, env),
+      url: appUrlOf(c.clientId, env),
       reads: connections.filter((x) => x.client === c.clientId),
       readBy: connections.filter((x) => x.target === c.clientId),
     }));
