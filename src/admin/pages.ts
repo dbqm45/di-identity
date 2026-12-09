@@ -1,11 +1,11 @@
 import type { Application } from './apps.ts';
-import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
+import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectedTool, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
 import type { ChannelsState, Field as ChannelsField } from './channels-settings.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
-import { STYLESHEET } from './assets.ts';
+import { STYLESHEET, logoOf } from './assets.ts';
 
 /**
  * Pages of the admin console: plain HTML from the server in the suite's design (one stylesheet, docs/plan-admin-console-wyglad.md), no script (the CSP allows none), forms posting back with the
@@ -20,6 +20,8 @@ interface PageContext {
   section: 'home' | 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log';
   /** The suite's applications for the app switcher (their address only from configuration). */
   apps?: Pick<Application, 'clientId' | 'name' | 'url'>[];
+  /** The sidebar's Connected section, for an admin of the organization (step 4); left out when absent. */
+  connected?: ConnectedTool[];
 }
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
@@ -80,6 +82,32 @@ function appSwitcher(apps: NonNullable<PageContext['apps']>): string {
 <div class="dis-switcher__foot">An address shows once its APP_URL_… is configured.</div></div></details>`;
 }
 
+const CONNECTED_STATE: Record<ConnectedTool['state'], { kind: PillKind; label: string }> = {
+  attention: { kind: 'problem', label: 'Attention' },
+  connected: { kind: 'ok', label: 'Connected' },
+  not_connected: { kind: 'neutral', label: 'Connect' },
+  unknown: { kind: 'neutral', label: 'Unknown' },
+};
+
+/**
+ * The tools the applications use, each with its state from the last reading (docs/plan-admin-console-wyglad.md, step 4):
+ * a row links to the tool's section on the Connections page; a tool not connected is dimmed and says "Connect".
+ * `org` is already escaped.
+ */
+function connectedSection(org: string, tools: ConnectedTool[]): string {
+  const rows = tools.map((t) => {
+    const logo = logoOf(t.id);
+    const mark = logo ? `<img class="ac-conn__logo" src="${logo}" alt="" width="18" height="18">` : `<span class="dis-mark-tile ac-conn__logo ac-tile-18" aria-hidden="true">${escape(initials(t.name))}</span>`;
+    const { kind, label } = CONNECTED_STATE[t.state];
+    // "Connect" is what to do, not a state: plain text on a dimmed row; every state is a pill.
+    const state = t.state === 'not_connected'
+      ? `<span class="ac-conn__state" data-state="${t.state}">${escape(label)}</span>`
+      : pill(kind, label, ` data-state="${t.state}"`);
+    return `<a class="dis-snav ac-conn${t.state === 'not_connected' ? ' is-off' : ''}" data-connected="${escape(t.id)}" href="/admin/o/${org}/connections#tool-${escape(t.id)}">${mark}<span class="dis-snav__label">${escape(t.name)}</span>${state}</a>`;
+  });
+  return `<div class="dis-sidebar__rule"></div><nav class="dis-sidebar__group" aria-label="Connected" data-section="connected"><div class="dis-sidebar__label">Connected</div>${rows.join('')}</nav>`;
+}
+
 export function page(ctx: PageContext, body: string): string {
   const org = escape(ctx.org);
   const link = ([section, label]: [PageContext['section'], string]) =>
@@ -106,6 +134,7 @@ export function page(ctx: PageContext, body: string): string {
 <div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">${product}</span><span class="dis-sidebar__app-code">${ctx.section === 'home' ? 'Start' : 'DI Suite'}</span></span></div>
 ${ws}
 ${groups}
+${isAdmin && ctx.connected?.length ? connectedSection(org, ctx.connected) : ''}
 <div class="ac-sidebar__spacer"></div>
 <div class="dis-sidebar__user"><span class="dis-avatar dis-avatar--me" aria-hidden="true">${escape(initials(ctx.session.name))}</span><span class="dis-sidebar__user-text"><span class="dis-sidebar__user-name">${escape(ctx.session.name)}</span><span class="dis-sidebar__user-role">${isAdmin ? 'Admin' : 'Member'}</span></span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit" class="dis-btn--ghost">Sign out</button></form></div>
@@ -443,14 +472,14 @@ export function connectionsBody(org: string, tools: ToolView[], states: Record<s
   ];
   const sections = tools.map((t) => {
     if (!t.uses.length) {
-      return `<section class="app tool" data-tool="${escape(t.id)}"><h2>${escape(t.name)} <span class="muted">Not available</span></h2>
+      return `<section class="app tool" id="tool-${escape(t.id)}" data-tool="${escape(t.id)}"><h2>${escape(t.name)} <span class="muted">Not available</span></h2>
 <p class="muted">No application of the suite reads ${escape(t.name)} yet.</p></section>`;
     }
     const rows = t.uses.map((u) => {
       const access = u.access === 'write' ? `<strong class="error">Read and write</strong><br><span class="muted">${escape(u.writes ?? '')}</span>` : 'Read-only';
       return `<tr data-use="${escape(stateKey(u.app, t.id))}"><td>${escape(u.appName)}</td><td>${escape(u.purpose)}<br><span class="muted">${escape(u.how)}</span></td><td>${access}</td><td>${stateCell(states[stateKey(u.app, t.id)], now)}</td><td>${manageCell(u)}</td></tr>`;
     }).join('');
-    return `<section class="app tool" data-tool="${escape(t.id)}"><h2>${escape(t.name)}</h2>
+    return `<section class="app tool" id="tool-${escape(t.id)}" data-tool="${escape(t.id)}"><h2>${escape(t.name)}</h2>
 <table><thead><tr><th>Application</th><th>Used for</th><th>Access</th><th>State</th><th>Where to change it</th></tr></thead><tbody>${rows}</tbody></table></section>`;
   });
   return `<h1>Connections</h1>
