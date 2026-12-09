@@ -5,48 +5,111 @@ import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
 import type { ChannelsState, Field as ChannelsField } from './channels-settings.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
+import { STYLESHEET } from './assets.ts';
 
 /**
- * Pages of the admin console: plain HTML from the server, no script (the CSP allows none), forms posting back with the
+ * Pages of the admin console: plain HTML from the server in the suite's design (one stylesheet, docs/plan-admin-console-wyglad.md), no script (the CSP allows none), forms posting back with the
  * session's form token. Every value from Keycloak or the log is escaped.
  */
 export const escape = (value: unknown): string =>
   String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-const STYLE = `body{margin:0;font:15px/1.45 system-ui,sans-serif;background:#f4f6f9;color:#15202b}
-header{display:flex;gap:18px;align-items:baseline;padding:12px 24px;background:#fff;border-bottom:1px solid #dde3ea}
-header nav a{margin-right:14px;color:#444;text-decoration:none}header nav a.on{color:#2846b5;font-weight:600}
-main{max-width:1100px;margin:0 auto;padding:16px 24px}table{border-collapse:collapse;width:100%;background:#fff}
-td,th{border-bottom:1px solid #e5e9ef;padding:8px;text-align:left;vertical-align:top}form.inline{display:inline}
-.role{display:inline-block;margin:2px 4px 2px 0;padding:1px 6px;border-radius:4px;background:#eef2ff}
-.muted{color:#5b6573}.error{color:#a3261b}button{cursor:pointer}
-section.app{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 12px;margin:14px 0}
-section.app h2{margin:12px 0 4px}section.app h3{margin:12px 0 4px;font-size:15px}section.app table{width:auto;min-width:320px}
-section.tool table{width:100%}.cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
-.card{flex:1 1 280px;background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:4px 16px 8px}.card h2{margin:10px 0 4px;font-size:16px}
-.state{font-weight:600}.toggle{margin:8px 0}.state-ok{color:#1d7a3a}.state-warn{color:#9a5b00}.state-bad{color:#a3261b}.state-off{color:#5b6573}`;
-
 interface PageContext {
   session: AdminSession;
   org: string;
   section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log';
+  /** The suite's applications for the app switcher (their address only from configuration). */
+  apps?: Pick<Application, 'clientId' | 'name' | 'url'>[];
 }
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
 
+/** Icons drawn inline (no image requests): 24×24 strokes in the current colour. */
+const svg = (paths: string, size = 18) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const ICONS = {
+  people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
+  invitations: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  'sign-in': '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7"/><path d="m16 7 3 3"/><path d="m14 9 2 2"/>',
+  agents: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/>',
+  apps: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  connections: '<path d="M9 7V3"/><path d="M15 7V3"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
+  'operating-model': '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/>',
+  channels: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/>',
+  log: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  chevron: '<path d="m8 10 4 4 4-4"/>',
+  grid: '<circle cx="5" cy="5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="19" cy="5" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="5" cy="19" r="1.6"/><circle cx="12" cy="19" r="1.6"/><circle cx="19" cy="19" r="1.6"/>',
+  ok: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  waiting: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  problem: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.5h.01"/>',
+  neutral: '<path d="M6 12h12"/>',
+  progress: '<path d="M21 12a9 9 0 1 1-3-6.7"/>',
+} as const;
+
+export type PillKind = 'ok' | 'progress' | 'waiting' | 'problem' | 'neutral';
+
+/** A state as the suite shows it: an icon and a word, never colour alone. `label` is escaped; `attrs` only fixed text. */
+export const pill = (kind: PillKind, label: string, attrs = '') =>
+  `<span class="dis-pill dis-pill--${kind}"${attrs}>${svg(ICONS[kind], 14)}<span>${escape(label)}</span></span>`;
+
+/** Initials for a tile: "DI Release Control" → "RC", "Sprintdeck" → "S", "acme-corp" → "AC". */
+export const initials = (name: string) =>
+  name.replace(/^DI\s+/, '').split(/[\s_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
+
+const NAV: { group: string; items: [PageContext['section'], string][] }[] = [
+  { group: 'Organization', items: [['people', 'People'], ['invitations', 'Invitations'], ['sign-in', 'Sign-in'], ['agents', 'Agents']] },
+  { group: 'Suite', items: [['apps', 'Applications'], ['connections', 'Connections'], ['operating-model', 'Operating model'], ['channels', 'Channels']] },
+  { group: '', items: [['log', 'Change log']] },
+];
+
+const head = (title: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escape(title)}</title><link rel="stylesheet" href="${STYLESHEET}"></head>`;
+
+function appSwitcher(apps: NonNullable<PageContext['apps']>): string {
+  const tiles = [{ clientId: 'di-admin', name: 'Admin Console', url: '/admin' }, ...apps.filter((a) => a.clientId !== 'di-admin')].map((a) => {
+    const glyph = `<span class="dis-swtile__glyph" aria-hidden="true">${escape(initials(a.name))}</span><span class="dis-swtile__label">${escape(a.name)}</span>`;
+    if (a.clientId === 'di-admin') return `<span class="dis-swtile is-current" aria-current="page">${glyph}</span>`;
+    return a.url
+      ? `<a class="dis-swtile" href="${escape(a.url)}" rel="noopener noreferrer">${glyph}</a>`
+      : `<span class="dis-swtile is-locked">${glyph}<span class="dis-swtile__note">no page here</span></span>`;
+  });
+  return `<details class="ac-switcher"><summary class="dis-iconbtn" aria-label="DI Suite applications" title="DI Suite applications">${svg(ICONS.grid)}</summary>
+<div class="dis-switcher"><div class="dis-switcher__head"><span class="dis-switcher__title">DI Suite</span></div>
+<div class="dis-switcher__card"><div class="dis-switcher__label">Applications</div><div class="dis-switcher__grid">${tiles.join('')}</div></div>
+<div class="dis-switcher__foot">An address shows once its APP_URL_… is configured.</div></div></details>`;
+}
+
 export function page(ctx: PageContext, body: string): string {
-  const link = (section: PageContext['section'], label: string) =>
-    `<a href="/admin/o/${escape(ctx.org)}/${section}"${section === ctx.section ? ' class="on"' : ''}>${label}</a>`;
-  const orgs = ctx.session.organizations.length > 1
-    ? ` · ${ctx.session.organizations.map((o) => (o === ctx.org ? `<strong>${escape(o)}</strong>` : `<a href="/admin/o/${escape(o)}/${ctx.section}">${escape(o)}</a>`)).join(' ')}`
-    : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Admin Console · ${escape(ctx.org)}</title><style>${STYLE}</style></head><body>
-<header><strong>DI Admin Console</strong><span>${escape(ctx.org)}${orgs}</span>
-<nav>${link('people', 'People')}${link('invitations', 'Invitations')}${link('sign-in', 'Sign-in')}${link('agents', 'Agents')}${link('apps', 'Applications')}${link('connections', 'Connections')}${link('operating-model', 'Operating model')}${link('channels', 'Channels')}${link('log', 'Change log')}</nav>
-<span class="muted">${escape(ctx.session.name)}</span>
-<form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit">Sign out</button></form></header>
-<main>${body}</main></body></html>`;
+  const org = escape(ctx.org);
+  const link = ([section, label]: [PageContext['section'], string]) =>
+    `<a class="dis-snav${section === ctx.section ? ' is-active" aria-current="page' : ''}" href="/admin/o/${org}/${section}">${svg(ICONS[section])}<span class="dis-snav__label">${label}</span></a>`;
+  const groups = NAV.map(({ group, items }) =>
+    `<nav class="dis-sidebar__group" aria-label="${group || 'Log'}">${group ? `<div class="dis-sidebar__label">${group}</div>` : ''}${items.map(link).join('')}</nav>`).join('<div class="dis-sidebar__rule"></div>');
+  const wsInner = `<span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(ctx.org))}</span><span class="dis-ws__text"><span class="dis-ws__name">${org}</span><span class="dis-ws__org">Organization</span></span>`;
+  const others = ctx.session.organizations.filter((o) => o !== ctx.org);
+  const ws = others.length
+    ? `<details class="ac-ws"><summary class="dis-ws">${wsInner}${svg(ICONS.chevron, 16)}</summary><div class="ac-ws__menu dis-pop"><div class="dis-pop__card">${
+      others.map((o) => `<a class="dis-snav" href="/admin/o/${escape(o)}/${ctx.section}"><span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(o))}</span><span class="dis-snav__label">${escape(o)}</span></a>`).join('')}</div></div></details>`
+    : `<div class="dis-ws">${wsInner}</div>`;
+  const here = NAV.flatMap((g) => g.items).find(([s]) => s === ctx.section)?.[1] ?? '';
+  return `${head(`${here} · ${ctx.org} · Admin Console`)}<body><div class="ac-shell">
+<aside class="dis-sidebar">
+<div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">Admin Console</span><span class="dis-sidebar__app-code">DI Suite</span></span></div>
+${ws}
+${groups}
+<div class="ac-sidebar__spacer"></div>
+<div class="dis-sidebar__user"><span class="dis-avatar dis-avatar--me" aria-hidden="true">${escape(initials(ctx.session.name))}</span><span class="dis-sidebar__user-text"><span class="dis-sidebar__user-name">${escape(ctx.session.name)}</span><span class="dis-sidebar__user-role">Admin</span></span>
+<form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit" class="dis-btn--ghost">Sign out</button></form></div>
+</aside>
+<main class="ac-main"><div class="ac-card">
+<header class="dis-topbar"><nav class="dis-crumbs" aria-label="Breadcrumb">Admin Console<span class="dis-crumbs__sep">/</span>${org}<span class="dis-crumbs__sep">/</span><span class="dis-crumbs__here" aria-current="page">${here}</span></nav>
+<div class="dis-topbar__right">${appSwitcher(ctx.apps ?? [])}</div></header>
+<div class="ac-content">${body}</div></div></main></div></body></html>`;
+}
+
+/** A page outside the console's shell (a refusal, the invitation's end): one card in the middle. */
+function solo(title: string, inner: string): string {
+  return `${head(title)}<body><main class="ac-solo"><div class="dis-pop"><div class="ac-solo__card">${inner}</div></div></main></body></html>`;
 }
 
 export function peopleBody(org: string, people: Person[], products: Record<string, string[]>, csrf: string): string {
@@ -59,11 +122,11 @@ export function peopleBody(org: string, people: Person[], products: Record<strin
       `<span class="role" title="Granted realm-wide before roles per organization: it gives nothing here; move it with identity roles migrate apply">${escape(r)} <span class="muted">(suite-wide, not in effect)</span></span>`).join('');
     const grant = `<form class="inline" method="post" action="${base}/${escape(p.id)}/grant">${csrfField(csrf)}<select name="role">${
       options.filter((o) => !p.roles.includes(o)).map((o) => `<option>${escape(o)}</option>`).join('')}</select> <button type="submit">Grant</button></form>`;
-    const remove = `<form class="inline" method="post" action="${base}/${escape(p.id)}/remove">${csrfField(csrf)}<button type="submit">Remove from ${escape(org)}</button></form>`;
+    const remove = `<form class="inline" method="post" action="${base}/${escape(p.id)}/remove">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Remove from ${escape(org)}</button></form>`;
     return `<tr><td>${escape(p.name)}<br><span class="muted">${escape(p.email)}</span></td><td>${roles + legacy || '<span class="muted">no role</span>'}<br>${grant}</td><td>${remove}</td></tr>`;
   });
   return `<h1>People</h1>
-<form method="post" action="${base}/add">${csrfField(csrf)}<label>Add a person by e-mail <input type="email" name="email" required></label> <button type="submit">Add</button>
+<form method="post" action="${base}/add">${csrfField(csrf)}<label>Add a person by e-mail <input type="email" name="email" required></label> <button type="submit" class="dis-btn--primary">Add</button>
 <span class="muted">They must have signed in to the suite once.</span></form>
 <table><thead><tr><th>Person</th><th>Product roles</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="3" class="muted">No people yet.</td></tr>'}</tbody></table>`;
 }
@@ -72,11 +135,11 @@ export function agentsBody(org: string, agents: AgentView[], csrf: string): stri
   const base = `/admin/o/${escape(org)}/agents`;
   const rows = agents.map((a) => {
     const action = a.enabled ? 'disable' : 'enable';
-    return `<tr><td>${escape(a.clientId)}</td><td>${a.enabled ? 'on' : '<span class="error">off</span>'}</td><td>${escape(a.owner)}</td><td>${escape(a.reviewBy)}</td>
+    return `<tr><td>${escape(a.clientId)}</td><td>${a.enabled ? pill('ok', 'On') : pill('problem', 'Off')}</td><td>${escape(a.owner)}</td><td>${escape(a.reviewBy)}</td>
 <td><form class="inline" method="post" action="${base}/${escape(a.clientId)}/${action}">${csrfField(csrf)}<button type="submit">${a.enabled ? 'Turn off' : 'Turn on'}</button></form></td></tr>`;
   });
   return `<h1>Agents</h1>
-<form method="post" action="${base}/disable-all">${csrfField(csrf)}<button type="submit">Turn off every agent of ${escape(org)}</button>
+<form method="post" action="${base}/disable-all">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Turn off every agent of ${escape(org)}</button>
 <span class="muted">New tokens stop at once; issued ones expire within minutes.</span></form>
 <table><thead><tr><th>Agent</th><th>State</th><th>Owner</th><th>Review by</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">No agents.</td></tr>'}</tbody></table>`;
 }
@@ -95,14 +158,14 @@ export function invitationsBody(org: string, invitations: Invitation[], products
   const rows = invitations.map((i) => {
     const state = stateOf(i);
     const revoke = state === 'open'
-      ? `<form class="inline" method="post" action="${base}/${escape(i.id)}/revoke" data-invitation="${escape(i.id)}">${csrfField(csrf)}<button type="submit">Revoke</button></form>`
+      ? `<form class="inline" method="post" action="${base}/${escape(i.id)}/revoke" data-invitation="${escape(i.id)}">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Revoke</button></form>`
       : '';
     return `<tr><td>${escape(i.roles.join(', '))}</td><td>${escape(i.createdByName)}<br><span class="muted">${day(i.createdAt)}, until ${day(i.expiresAt)}</span></td><td>${escape(state)}</td><td>${revoke}</td></tr>`;
   });
   return `<h1>Invitations</h1>${shown}
 <form method="post" action="${base}">${csrfField(csrf)}<fieldset><legend>Product roles for the person you invite</legend>${
     options.map((o) => `<label class="role"><input type="checkbox" name="role" value="${escape(o)}"> ${escape(o)}</label>`).join(' ')}</fieldset>
-<button type="submit">Create an invitation link</button> <span class="muted">They sign in with the suite (Google or your organization's sign-in), never with a password.</span></form>
+<button type="submit" class="dis-btn--primary">Create an invitation link</button> <span class="muted">They sign in with the suite (Google or your organization's sign-in), never with a password.</span></form>
 <table><thead><tr><th>Roles</th><th>Created by</th><th>State</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="4" class="muted">No invitations yet.</td></tr>'}</tbody></table>`;
 }
 
@@ -115,7 +178,7 @@ export function signInBody(org: string, provider: OrgProvider | null, domains: s
       : `sign in at <code>${escape(provider?.issuer ?? '')}</code> (client <code>${escape(provider?.clientId ?? '')}</code>)`;
   const now = provider
     ? `<p>People with an address at <strong>${escape(provider.domain)}</strong> ${where}.</p>
-<form method="post" action="${base}/remove">${csrfField(csrf)}<button type="submit">Remove this sign-in</button>
+<form method="post" action="${base}/remove">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Remove this sign-in</button>
 <span class="muted">People it created stay in the organization but cannot sign in until another one is set.</span></form>`
     : '<p class="muted">No sign-in of your own yet: people sign in with Google.</p>';
   const field = (name: string, label: string, value = '', type = 'text', extra = '') =>
@@ -160,8 +223,8 @@ export function appsBody(
     const req = REQUIREMENTS.find((r) => r.app === a.clientId);
     const needs = req ? `<p class="muted">Needs ${escape(req.anyOf.map(nameOf).join(' or '))} on. ${escape(req.why)}</p>` : '';
     const toggle = ALWAYS_ON.has(a.clientId)
-      ? '<span class="state state-ok">On</span> <span class="muted">always</span>'
-      : `<span class="state ${isOn ? 'state-ok' : 'state-off'}">${isOn ? 'On' : 'Off'}</span> <form class="inline" method="post" action="${base}/${escape(a.clientId)}/${isOn ? 'turn-off' : 'turn-on'}">${csrfField(use.csrf)}<button type="submit">${isOn ? 'Turn off' : 'Turn on'}</button></form>`;
+      ? `${pill('ok', 'On')} <span class="muted">always</span>`
+      : `${isOn ? pill('ok', 'On') : pill('neutral', 'Off')} <form class="inline" method="post" action="${base}/${escape(a.clientId)}/${isOn ? 'turn-off' : 'turn-on'}">${csrfField(use.csrf)}<button type="submit">${isOn ? 'Turn off' : 'Turn on'}</button></form>`;
     const of = (role: string) => holders.roles[`${a.clientId}:${role}`] ?? none;
     const people = new Set(a.roles.flatMap((r) => of(r).people));
     const agents = new Set(a.roles.flatMap((r) => of(r).agents));
@@ -194,11 +257,11 @@ ${a.description ? `<p>${escape(a.description)}</p>` : ''}<p>${settings}</p>
   const known = new Set(apps.map((a) => a.clientId));
   const packages = packagesIn(use.on, known).map(({ pkg, on, off, outside }) => {
     const members = [
-      ...on.map((id) => `${escape(nameOf(id))} <span class="state state-ok">on</span>`),
-      ...off.map((id) => `${escape(nameOf(id))} <span class="state state-off">off</span>`),
+      ...on.map((id) => `${escape(nameOf(id))} ${pill('ok', 'on')}`),
+      ...off.map((id) => `${escape(nameOf(id))} ${pill('neutral', 'off')}`),
       ...outside.map((id) => `${escape(nameOf(id))} <span class="muted">(${escape(OUTSIDE[id]?.note ?? 'outside this console')})</span>`),
     ];
-    const state = off.length ? `<span class="state state-warn">${off.length} off</span>` : '<span class="state state-ok">complete</span>';
+    const state = off.length ? pill('waiting', `${off.length} off`) : pill('ok', 'complete');
     return `<section class="card" data-package="${escape(pkg.name)}"><h2>${escape(pkg.name)} ${state}</h2><p>${members.join(', ')}</p><p class="muted">${escape(pkg.why)}</p></section>`;
   });
   return `<h1>Applications</h1>
@@ -258,17 +321,17 @@ function stateCell(state: ConnectionState = { kind: 'unknown' }, now: number): s
     case 'unknown':
       return '<span class="muted">State not reported yet</span>';
     case 'unavailable':
-      return `<span class="state state-off">State unknown: ${escape(state.reason)}</span>`;
+      return `${pill('neutral', 'State unknown')} <span class="muted">${escape(state.reason)}</span>`;
     case 'not_reported':
       return '<span class="muted">Not reported by the application</span>';
     case 'connected':
-      return `<span class="state state-ok" data-state="connected">✓ Connected</span>${details(state, now)}`;
+      return `${pill('ok', 'Connected', ' data-state="connected"')}${details(state, now)}`;
     case 'not_connected':
-      return `<span class="state state-off" data-state="not_connected">Not connected</span>${details(state, now)}`;
+      return `${pill('neutral', 'Not connected', ' data-state="not_connected"')}${details(state, now)}`;
     case 'error':
-      return `<span class="state state-warn" data-state="error">⚠ Error${state.error ? `: ${escape(state.error)}` : ''}</span>${details(state, now)}`;
+      return `${pill('problem', 'Error', ' data-state="error"')}${state.error ? ` <span class="error">${escape(state.error)}</span>` : ''}${details(state, now)}`;
     case 'expired':
-      return `<span class="state state-bad" data-state="expired">⚠ Expired: the consent expired or was revoked${state.error ? ` (${escape(state.error)})` : ''}</span>${details(state, now)}`;
+      return `${pill('problem', 'Expired', ' data-state="expired"')} <span class="error">The consent expired or was revoked${state.error ? ` (${escape(state.error)})` : ''}.</span>${details(state, now)}`;
   }
 }
 
@@ -396,11 +459,11 @@ ${row('<strong>Default</strong>', model, false)}${types.map(([t, r]) => row(`<co
   const defaultCard = `<section class="card" data-rule="default"><h2>Default rule</h2><form method="post" action="${base}/rule">${hidden}
 ${fields(model ?? ({} as Rule), false)}
 <p><label>Deputy decides after the deadline<br>${choice('deputy_after_deadline', yesNo(model?.deputy_after_deadline), [['', 'yes (default)'], ['yes', 'yes'], ['no', 'no']])}</label></p>
-<button type="submit">${model ? 'Save the default rule' : 'Create the operating model'}</button></form></section>`;
+<button type="submit" class="dis-btn--primary">${model ? 'Save the default rule' : 'Create the operating model'}</button></form></section>`;
   const typeCards = model
     ? types.map(([t, r]) => `<section class="card" data-rule="${escape(t)}"><h2><code>${escape(t)}</code></h2><form method="post" action="${base}/rule">${hidden}<input type="hidden" name="type" value="${escape(t)}">
 ${fields(r, true)}<button type="submit">Save</button></form>
-<form method="post" action="${base}/remove">${hidden}<input type="hidden" name="type" value="${escape(t)}"><button type="submit">Remove this rule</button> <span class="muted">The type follows the default rule again.</span></form></section>`)
+<form method="post" action="${base}/remove">${hidden}<input type="hidden" name="type" value="${escape(t)}"><button type="submit" class="dis-btn--danger">Remove this rule</button> <span class="muted">The type follows the default rule again.</span></form></section>`)
     : [];
   const suggestions = state.types.filter((t) => !model?.types?.[t]);
   const addCard = model
@@ -444,14 +507,14 @@ export function channelsBody(org: string, view: ChannelsView): string {
   const slack = state.slack;
   const reinstall = `<a href="${SLACK_APPS_URL}" rel="noopener noreferrer">reinstall the app in Slack</a> (Your apps → the app → Install App → Reinstall to Workspace)`;
   const install = slack.state === 'connected'
-    ? `<p class="state state-ok">Installed${slack.team ? ` in ${escape(slack.team)}` : ''}.</p>${slack.missing_scopes.length
-      ? `<p class="state state-warn">The token lacks ${slack.missing_scopes.map((x) => `<code>${escape(x)}</code>`).join(', ')}: paste the current manifest of DI Channels in the app's settings and ${reinstall}.</p>`
+    ? `<p>${pill('ok', `Installed${slack.team ? ` in ${slack.team}` : ''}`)}</p>${slack.missing_scopes.length
+      ? `<p>${pill('waiting', 'Permissions missing')} The token lacks ${slack.missing_scopes.map((x) => `<code>${escape(x)}</code>`).join(', ')}: paste the current manifest of DI Channels in the app's settings and ${reinstall}.</p>`
       : '<p class="muted">The token has every permission DI Channels asks for.</p>'}`
     : slack.state === 'expired'
-      ? `<p class="state state-bad">Slack no longer accepts the bot token: ${reinstall} and put the new token in SLACK_BOT_TOKEN of DI Channels.</p>`
+      ? `<p>${pill('problem', 'Expired')} Slack no longer accepts the bot token: ${reinstall} and put the new token in SLACK_BOT_TOKEN of DI Channels.</p>`
       : slack.state === 'error'
-        ? '<p class="state state-bad">Slack answered with an error when DI Channels checked the token.</p>'
-        : '<p class="state state-off">Slack did not answer DI Channels just now.</p>';
+        ? `<p>${pill('problem', 'Error')} Slack answered with an error when DI Channels checked the token.</p>`
+        : `<p>${pill('neutral', 'No answer')} Slack did not answer DI Channels just now.</p>`;
   const managed = (f: ChannelsField) => state.managed.includes(f);
   const env = '<span class="muted">(set in the environment)</span>';
   const q = s.quiet_hours;
@@ -498,15 +561,14 @@ export function channelsBody(org: string, view: ChannelsView): string {
   fields.push(`<fieldset><legend>Suggestions in watched channels</legend><p>${check('suggest_problems', sg.problems, '"Report it?" for a message about a problem')}</p>
 <p>${check('suggest_decisions', sg.decisions, '"Save decision" for a message stating a decision')}</p></fieldset>`);
   const form = `<section class="card" data-section="form"><h2>Change the rules</h2><form method="post" action="/admin/o/${escape(org)}/channels/settings">${csrfField(csrf)}<input type="hidden" name="base" value="${escape(s.updated_at ?? '')}">
-${fields.join('\n')}<button type="submit">Save</button></form></section>`;
+${fields.join('\n')}<button type="submit" class="dis-btn--primary">Save</button></form></section>`;
   return `${head}${form}<p class="muted">DI Channels checks the rules again and notes each change with your name.</p>${history}`;
 }
 
 /** What the invited person sees after joining. */
 export function joinedPage(org: string, roles: string[]): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Joined ${escape(org)}</title><style>${STYLE}</style></head>
-<body><main><h1>You joined ${escape(org)}</h1><p>Your roles: ${roles.map((r) => `<span class="role">${escape(r)}</span>`).join('') || '<span class="muted">none new</span>'}.</p>
-<p class="muted">Open the suite's applications as usual; they see the new roles at your next sign-in.</p></main></body></html>`;
+  return solo(`Joined ${org}`, `<h1>You joined ${escape(org)}</h1><p>Your roles: ${roles.map((r) => `<span class="role">${escape(r)}</span>`).join('') || '<span class="muted">none new</span>'}.</p>
+<p class="muted">Open the suite's applications as usual; they see the new roles at your next sign-in.</p>`);
 }
 
 export function logBody(events: AdminEvent[]): string {
@@ -517,6 +579,5 @@ export function logBody(events: AdminEvent[]): string {
 
 /** A refusal page; `trustedHtml` only for fixed messages written here (never for values from outside). */
 export function refusal(message: string, trustedHtml = false): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Admin Console</title><style>${STYLE}</style></head>
-<body><main><h1>DI Admin Console</h1><p class="error">${trustedHtml ? message : escape(message)}</p></main></body></html>`;
+  return solo('Admin Console', `<h1>DI Admin Console</h1><p>${pill('problem', 'Refused')}</p><p class="error">${trustedHtml ? message : escape(message)}</p>`);
 }

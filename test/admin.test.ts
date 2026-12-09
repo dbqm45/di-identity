@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
 import { DirectoryError, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
@@ -543,7 +544,7 @@ test('AC-31: one card per product of suite.json (not DI Identity) with role coun
   const { session } = await signIn(app, issuer);
   const res = await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } });
   assert.equal(res.statusCode, 200);
-  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps" class="on">Applications<\/a>/);
+  assert.match(plain(res.body), /<a class="dis-snav is-active" aria-current="page" href="\/admin\/o\/acme\/apps"><span class="dis-snav__label">Applications<\/span><\/a>/);
   assert.match(String(res.headers['content-security-policy']), /default-src 'none'/);
   assert.doesNotMatch(res.body, /<script/i);
   const cards = [...res.body.matchAll(/<section class="app" data-app="([^"]+)" data-on="true">/g)].map((m) => m[1]);
@@ -564,7 +565,7 @@ test('AC-31: one card per product of suite.json (not DI Identity) with role coun
   // (not the console itself), and showing the page writes nothing to the change log.
   assert.deepEqual([...res.body.matchAll(/<form[^>]*action="([^"]+)"/g)].map((m) => m[1]),
     ['/admin/logout', ...cards.filter((c) => c !== 'di-admin').map((c) => `/admin/o/acme/apps/${c}/turn-off`)]);
-  assert.match(card('di-admin'), /On<\/span> <span class="muted">always/);
+  assert.match(card('di-admin'), /On<\/span><\/span> <span class="muted">always/);
   assert.deepEqual(store.events, []);
   assert.match(res.body, /Signing secrets, tokens and the state of each application's connections .* are managed in the application itself/);
 });
@@ -600,7 +601,7 @@ test('AC-33: "Open settings" links only to https addresses (http on localhost) f
   assert.match(card('di-release-control'), /Address not configured \(APP_URL_DI_RELEASE_CONTROL\)\./);
   assert.match(card('sprintdeck'), /Address not configured \(APP_URL_SPRINTDECK\)\./);
   assert.doesNotMatch(res.body, /javascript:/);
-  assert.match(card('di-decision'), /runs only on each person&#39;s own computer/);
+  assert.match(card('di-decision'), /has its own address \(DECIDE_DOMAIN in di-deploy\)/);
   assert.doesNotMatch(card('di-decision'), /<a /, 'pdi has no settings address to link to');
   assert.match(card('di-channels'), /no settings page/);
   assert.equal([...res.body.matchAll(/>Open settings</g)].length, 2);
@@ -610,7 +611,7 @@ test('AC-34: names, descriptions and connections from the file are escaped', asy
   const hostile = '<img src=x onerror=alert(1)>"\'&';
   const applications: Application[] = [{
     clientId: 'x-app', name: hostile, description: hostile, roles: ['viewer'], alsoVia: [{ clientId: 'x-mcp', name: hostile, description: hostile }],
-    settings: { kind: 'link', url: 'https://x.example/"><script>', note: hostile },
+    settings: { kind: 'link', url: 'https://x.example/"><script>', note: hostile }, url: 'https://x.example/"><script>',
     reads: [{ client: 'x-app', clientName: hostile, target: 'di-identity', targetName: 'DI Identity', role: 'people-reader', why: hostile }], readBy: [],
   }];
   const { app, issuer } = setup({ applications });
@@ -623,7 +624,9 @@ test('AC-34: names, descriptions and connections from the file are escaped', asy
 // --- Connections step 1: the tools each application connects to (docs/plan-admin-console-connections.md) ---
 
 const toolOf = (body: string, id: string) => new RegExp(`data-tool="${id}">([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
-const rowOf = (body: string, key: string) => new RegExp(`<tr data-use="${key}">([\\s\\S]*?)</tr>`).exec(body)?.[1] ?? '';
+/** A page without its inline icons, so a state reads as its pill: `<span class="dis-pill dis-pill--ok"><span>On</span></span>`. */
+const plain = (body: string) => body.replace(/<svg[\s\S]*?<\/svg>/g, '');
+const rowOf = (body: string, key: string) => new RegExp(`<tr data-use="${key}">([\\s\\S]*?)</tr>`).exec(plain(body))?.[1] ?? '';
 
 test("AC-35: the Connections page is for an admin of the organization only; another organization's answers 404", async () => {
   const { app, issuer } = setup();
@@ -633,7 +636,7 @@ test("AC-35: the Connections page is for an admin of the organization only; anot
   const { session } = await signIn(app, issuer);
   const res = await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } });
   assert.equal(res.statusCode, 200);
-  assert.match(res.body, /<a href="\/admin\/o\/acme\/apps">Applications<\/a><a href="\/admin\/o\/acme\/connections" class="on">Connections<\/a><a href="\/admin\/o\/acme\/operating-model">Operating model<\/a><a href="\/admin\/o\/acme\/channels">Channels<\/a><a href="\/admin\/o\/acme\/log">/);
+  assert.match(plain(res.body), /<a class="dis-snav" href="\/admin\/o\/acme\/apps"><span class="dis-snav__label">Applications<\/span><\/a><a class="dis-snav is-active" aria-current="page" href="\/admin\/o\/acme\/connections"><span class="dis-snav__label">Connections<\/span><\/a><a class="dis-snav" href="\/admin\/o\/acme\/operating-model"><span class="dis-snav__label">Operating model<\/span><\/a><a class="dis-snav" href="\/admin\/o\/acme\/channels"><span class="dis-snav__label">Channels<\/span><\/a><\/nav><div class="dis-sidebar__rule"><\/div><nav class="dis-sidebar__group" aria-label="Log"><a class="dis-snav" href="\/admin\/o\/acme\/log">/);
   assert.equal((await app.inject({ url: '/admin/o/globex/connections', headers: { cookie: session } })).statusCode, 404);
   issuer.state.next = adminToken(['viewer']);
   assert.equal((await signIn(app, issuer)).back.statusCode, 403);
@@ -700,7 +703,7 @@ test('AC-38: "Manage in …" links only to https addresses (http on localhost) f
   assert.match(rowOf(res.body, 'di-release:github'), /<a href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer">Manage in DI Release<\/a> <span class="muted">Open the workspace, then Settings → GitHub<\/span>/);
   assert.match(rowOf(res.body, 'di-release:jira'), /Manage in DI Release<\/a> <span class="muted">Open the workspace, then Settings → Jira<\/span>/);
   assert.match(rowOf(res.body, 'di-definition:jira'), /Address not configured \(APP_URL_DI_DEFINITION\)\./);
-  assert.match(rowOf(res.body, 'di-decision:github'), /runs only on each person&#39;s own computer/);
+  assert.match(rowOf(res.body, 'di-decision:github'), /has its own address \(DECIDE_DOMAIN in di-deploy\)/);
   assert.match(rowOf(res.body, 'di-channels:slack'), /no settings page/);
   assert.match(rowOf(res.body, 'di-agent-factory:github'), /DI Agent Factory has no web app: it is set up in each repository&#39;s CI/);
   for (const key of ['di-decision:github', 'di-channels:slack', 'di-agent-factory:github', 'di-definition:jira']) assert.doesNotMatch(rowOf(res.body, key), /<a /, key);
@@ -766,10 +769,10 @@ test('AC-40: the State column shows what each application reports, per row; the 
     (org) => ({ kind: 'json', body: summary('di-definition', org, [{ tool: 'jira', state: 'expired' }, { tool: 'figma', state: 'not_connected' }]) }),
   );
   const body = await load();
-  assert.match(rowOf(body, 'di-release:github'), /<span class="state state-ok" data-state="connected">✓ Connected<\/span><br><span class="muted">12 repositories · connected by Marek · last fetch <time datetime="[^"]+">4 min ago<\/time> · set up in 2 places<\/span>/);
-  assert.match(rowOf(body, 'di-release:jira'), /<span class="state state-warn" data-state="error">⚠ Error: Atlassian answered 401<\/span><br><span class="muted">1 board · connected by Anna<\/span>/);
-  assert.match(rowOf(body, 'di-definition:jira'), /data-state="expired">⚠ Expired: the consent expired or was revoked<\/span>/);
-  assert.match(rowOf(body, 'di-definition:figma'), /<span class="state state-off" data-state="not_connected">Not connected<\/span>/);
+  assert.match(rowOf(body, 'di-release:github'), /<span class="dis-pill dis-pill--ok" data-state="connected"><span>Connected<\/span><\/span><br><span class="muted">12 repositories · connected by Marek · last fetch <time datetime="[^"]+">4 min ago<\/time> · set up in 2 places<\/span>/);
+  assert.match(rowOf(body, 'di-release:jira'), /<span class="dis-pill dis-pill--problem" data-state="error"><span>Error<\/span><\/span> <span class="error">Atlassian answered 401<\/span><br><span class="muted">1 board · connected by Anna<\/span>/);
+  assert.match(rowOf(body, 'di-definition:jira'), /data-state="expired"><span>Expired<\/span><\/span> <span class="error">The consent expired or was revoked\.<\/span>/);
+  assert.match(rowOf(body, 'di-definition:figma'), /<span class="dis-pill dis-pill--neutral" data-state="not_connected"><span>Not connected<\/span><\/span>/);
   assert.match(rowOf(body, 'di-definition:confluence'), /Not reported by the application/);
   for (const key of ['di-decision:github', 'di-agent-factory:github', 'di-channels:slack']) assert.match(rowOf(body, key), /State not reported yet/, key);
   assert.match(body, /<section class="card" data-summary="attention"><h2>2 connections need attention<\/h2><ul><li>DI Release on Jira: error\.<\/li><li>DI Definition on Jira: expired\.<\/li><\/ul><\/section>/);
@@ -791,7 +794,7 @@ test('AC-41: names and errors reported by an application are escaped', async () 
   );
   const body = await load();
   assert.doesNotMatch(body, /<img/);
-  assert.match(rowOf(body, 'di-release:github'), /⚠ Error: &lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span><br><span class="muted">connected by &lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span>/);
+  assert.match(rowOf(body, 'di-release:github'), /<span>Error<\/span><\/span> <span class="error">&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span><br><span class="muted">connected by &lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span>/);
   assert.match(rowOf(body, 'di-release:jira'), /revoked \(&lt;img src=x/);
 });
 
@@ -802,8 +805,8 @@ test('AC-42: when every application fails the page still renders, each row with 
   );
   const body = await load();
   assert.match(body, /<h1>Connections<\/h1>/);
-  assert.match(rowOf(body, 'di-release:github'), /<span class="state state-off">State unknown: HTTP 500<\/span>/);
-  for (const tool of ['jira', 'confluence', 'figma', 'openapi']) assert.match(rowOf(body, `di-definition:${tool}`), /State unknown: no answer in time/, tool);
+  assert.match(rowOf(body, 'di-release:github'), /<span class="dis-pill dis-pill--neutral"><span>State unknown<\/span><\/span> <span class="muted">HTTP 500<\/span>/);
+  for (const tool of ['jira', 'confluence', 'figma', 'openapi']) assert.match(rowOf(body, `di-definition:${tool}`), /State unknown<\/span><\/span> <span class="muted">no answer in time/, tool);
   assert.doesNotMatch(body, /INTERNAL-DETAIL|data-summary="attention"/);
   assert.doesNotMatch(logs.join(''), new RegExp(`${RELEASE_SECRET}|${DEFINITION_SECRET}|v1=|INTERNAL-DETAIL`));
   // An application that does not have the route (no secret on its side) and one refusing the signature.
@@ -813,8 +816,8 @@ test('AC-42: when every application fails the page still renders, each row with 
     { CONNECTIONS_SECRET_DI_DEFINITION: 'another-secret-than-the-application-has-0123' },
   );
   const page2 = await other.load();
-  assert.match(rowOf(page2, 'di-release:github'), /State unknown: the application does not report it/);
-  assert.match(rowOf(page2, 'di-definition:figma'), /State unknown: signature refused/);
+  assert.match(rowOf(page2, 'di-release:github'), /State unknown<\/span><\/span> <span class="muted">the application does not report it/);
+  assert.match(rowOf(page2, 'di-definition:figma'), /State unknown<\/span><\/span> <span class="muted">signature refused/);
 });
 
 test('AC-43: applications without an address or a secret are not asked; the page says the state is not reported', async () => {
@@ -849,8 +852,8 @@ test('AC-44: DI Decision and DI Channels report like the others once they have a
   const ctx = setup({ connections, connectionStates: applicationConnectionStates({ tools: connections, apps: reportingApps(connections, env).apps, timeoutMs: 500 }) });
   const { session } = await signIn(ctx.app, ctx.issuer);
   const body = (await ctx.app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session! } })).body;
-  assert.match(rowOf(body, 'di-decision:github'), /data-state="expired">⚠ Expired: the consent expired or was revoked \(GitHub no longer accepts PDI_GITHUB_TOKEN: set a new token\.\)<\/span><br><span class="muted">1 repository<\/span>/);
-  assert.match(rowOf(body, 'di-channels:slack'), /data-state="connected">✓ Connected<\/span><br><span class="muted">3 channels<\/span>/);
+  assert.match(rowOf(body, 'di-decision:github'), /data-state="expired"><span>Expired<\/span><\/span> <span class="error">The consent expired or was revoked \(GitHub no longer accepts PDI_GITHUB_TOKEN: set a new token\.\)\.<\/span><br><span class="muted">1 repository<\/span>/);
+  assert.match(rowOf(body, 'di-channels:slack'), /data-state="connected"><span>Connected<\/span><\/span><br><span class="muted">3 channels<\/span>/);
   // Their places to change it stay text: neither has a settings page to link to.
   assert.doesNotMatch(rowOf(body, 'di-decision:github'), /Manage in DI Decision/);
   assert.equal(p.requests[0]?.url, '/api/suite/connections?organization=acme');
@@ -867,11 +870,11 @@ test('AP-01: the packages show on the Applications page with what the organizati
   store.off.add('acme\nsprintdeck');
   store.off.add('acme\ndi-release-control');
   const res = await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } });
-  const pkg = (name: string) => new RegExp(`data-package="${name}">([\\s\\S]*?)</section>`).exec(res.body)?.[1] ?? '';
-  assert.match(pkg('Release'), /<h2>Release <span class="state state-warn">1 off<\/span><\/h2><p>DI Release <span class="state state-ok">on<\/span>, DI Release Control <span class="state state-off">off<\/span><\/p>/);
+  const pkg = (name: string) => new RegExp(`data-package="${name}">([\\s\\S]*?)</section>`).exec(plain(res.body))?.[1] ?? '';
+  assert.match(pkg('Release'), /<h2>Release <span class="dis-pill dis-pill--waiting"><span>1 off<\/span><\/span><\/h2><p>DI Release <span class="dis-pill dis-pill--ok"><span>on<\/span><\/span>, DI Release Control <span class="dis-pill dis-pill--neutral"><span>off<\/span><\/span><\/p>/);
   assert.match(pkg('Definition'), /complete/);
-  assert.match(pkg('Agentic delivery'), /DI Decision <span class="state state-ok">on<\/span>, DI Agent Factory <span class="muted">\(runs in each repository&#39;s CI\)<\/span>, DI Team <span class="muted">\(planned\)<\/span>/);
-  assert.match(res.body, /data-app="sprintdeck" data-on="false">[\s\S]*?Off<\/span> <form class="inline" method="post" action="\/admin\/o\/acme\/apps\/sprintdeck\/turn-on">/);
+  assert.match(pkg('Agentic delivery'), /DI Decision <span class="dis-pill dis-pill--ok"><span>on<\/span><\/span>, DI Agent Factory <span class="muted">\(runs in each repository&#39;s CI\)<\/span>, DI Team <span class="muted">\(planned\)<\/span>/);
+  assert.match(res.body, /data-app="sprintdeck" data-on="false">[\s\S]*?Off<\/span><\/span> <form class="inline" method="post" action="\/admin\/o\/acme\/apps\/sprintdeck\/turn-on">/);
   assert.match(res.body, /data-app="di-channels" data-on="true">[\s\S]*?Needs DI Definition or DI Decision on\./);
 });
 
@@ -992,7 +995,7 @@ test('OM-01: without DI Decision connected the page says so; the link is in the 
   const res = await t.app.inject({ url: '/admin/o/acme/operating-model', headers: { cookie: session! } });
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /DI Decision is not connected to the console/);
-  assert.match(res.body, /href="\/admin\/o\/acme\/operating-model" class="on">Operating model/);
+  assert.match(res.body, /is-active" aria-current="page" href="\/admin\/o\/acme\/operating-model">/);
   const write = await post(t.app, '/admin/o/acme/operating-model/rule', session!, { csrf: csrfOf(res.body), base: '', decider: 'p-ola' });
   assert.equal(write.statusCode, 404);
 });
@@ -1127,7 +1130,7 @@ test('CH-01: without DI Channels connected the page says so; the link is in the 
   const res = await t.app.inject({ url: '/admin/o/acme/channels', headers: { cookie: session! } });
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /DI Channels is not connected to the console/);
-  assert.match(res.body, /href="\/admin\/o\/acme\/channels" class="on">Channels/);
+  assert.match(res.body, /is-active" aria-current="page" href="\/admin\/o\/acme\/channels">/);
   assert.equal((await post(t.app, '/admin/o/acme/channels/settings', session!, { csrf: csrfOf(res.body), base: '', ...QUIET_FORM })).statusCode, 404);
 });
 
@@ -1205,4 +1208,68 @@ test('CH-05: a field set in DI Channels\' environment is read only and never sen
   const page = await locked.open();
   assert.match(page.body, /They cannot be changed here: DI_CHANNELS_STATE_DIR is not set/);
   assert.equal((await post(locked.app, '/admin/o/acme/channels/settings', locked.session, { csrf: csrfOf(page.body), base: '', ...QUIET_FORM, watch: 'C0ABC' })).statusCode, 409);
+});
+
+// --- The suite's look (docs/plan-admin-console-wyglad.md, step 1) ---
+
+test('DS-01: one stylesheet from the console itself, named by its content, with the pinned tokens and Inter; no inline style', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session } });
+  assert.equal(res.headers['content-security-policy'], "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  assert.doesNotMatch(res.body, /<style|style=|<script|https?:\/\/fonts/i);
+  const href = /<link rel="stylesheet" href="(\/admin\/assets\/console-[0-9a-f]{12}\.css)">/.exec(res.body)?.[1];
+  assert.ok(href, 'the page links the stylesheet');
+  // Without a session too: the refusal pages use it.
+  const css = await app.inject({ url: href });
+  assert.equal(css.statusCode, 200);
+  assert.equal(css.headers['content-type'], 'text/css; charset=utf-8');
+  assert.equal(css.headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.ok(css.body.startsWith(readFileSync('src/admin/design/tokens.css', 'utf8')), 'the pinned tokens come first');
+  assert.match(css.body, /@font-face \{ font-family: Inter;[^}]*src: url\(\/admin\/assets\/inter-latin\.woff2\)/);
+  const font = await app.inject({ url: '/admin/assets/inter-latin.woff2' });
+  assert.equal(font.statusCode, 200);
+  assert.equal(font.headers['content-type'], 'font/woff2');
+  for (const url of ['/admin/assets/console-000000000000.css', '/admin/assets/..%2Fpages.ts', '/admin/assets/tokens.css']) {
+    assert.equal((await app.inject({ url })).statusCode, 404, url);
+  }
+  const refused = await app.inject({ url: '/admin/join/no-such-token' });
+  assert.match(refused.body, new RegExp(`<link rel="stylesheet" href="${href}">`));
+});
+
+test('DS-02: the shell: navigation in groups, the breadcrumb, the user, and the app switcher with addresses from configuration only', async () => {
+  const applications = suiteApplications(loadSuite(), {
+    APP_URL_DI_RELEASE: 'https://shipscope.example.com/',
+    APP_URL_DI_DECISION: 'https://pdi.example.com',
+    APP_URL_SPRINTDECK: 'javascript:alert(1)',
+  });
+  const { app, issuer } = setup({ applications });
+  const { session } = await signIn(app, issuer);
+  const res = await app.inject({ url: '/admin/o/acme/agents?url=https://evil.example', headers: { cookie: session, host: 'evil.example' } });
+  const body = plain(res.body);
+  assert.doesNotMatch(body, /evil|javascript:/);
+  assert.match(body, /<title>Agents · acme · Admin Console<\/title>/);
+  assert.match(body, /<div class="dis-sidebar__label">Organization<\/div><a class="dis-snav" href="\/admin\/o\/acme\/people">/);
+  assert.match(body, /<div class="dis-sidebar__label">Suite<\/div>/);
+  assert.match(body, /<nav class="dis-crumbs" aria-label="Breadcrumb">Admin Console<span class="dis-crumbs__sep">\/<\/span>acme<span class="dis-crumbs__sep">\/<\/span><span class="dis-crumbs__here" aria-current="page">Agents<\/span><\/nav>/);
+  assert.match(body, /<button type="submit" class="dis-btn--ghost">Sign out<\/button>/);
+  const switcher = /<details class="ac-switcher">([\s\S]*?)<\/details>/.exec(body)?.[1] ?? '';
+  assert.match(switcher, /<span class="dis-swtile is-current" aria-current="page">[^]*?Admin Console<\/span><\/span>/);
+  assert.match(switcher, /<a class="dis-swtile" href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer"><span class="dis-swtile__glyph" aria-hidden="true">R<\/span><span class="dis-swtile__label">DI Release<\/span><\/a>/);
+  // DI Decision's APP_URL_… is its event receiver, not a page; Sprintdeck's is not https.
+  assert.match(switcher, /<span class="dis-swtile is-locked">[^<]*<span class="dis-swtile__glyph" aria-hidden="true">D<\/span><span class="dis-swtile__label">DI Decision<\/span><span class="dis-swtile__note">no page here<\/span>/);
+  assert.match(switcher, /<span class="dis-swtile is-locked"><span class="dis-swtile__glyph" aria-hidden="true">S<\/span><span class="dis-swtile__label">Sprintdeck<\/span>/);
+  assert.doesNotMatch(switcher, /pdi\.example\.com/);
+});
+
+test('DS-03: a state is an icon and a word; one black button per page where a form has a main action', async () => {
+  const { app, issuer } = setup();
+  const { session } = await signIn(app, issuer);
+  const agents = (await app.inject({ url: '/admin/o/acme/agents', headers: { cookie: session } })).body;
+  assert.match(agents, /<span class="dis-pill dis-pill--ok"><svg[^>]*aria-hidden="true">[^]*?<\/svg><span>On<\/span><\/span>/);
+  assert.match(agents, /<button type="submit" class="dis-btn--danger">Turn off every agent of acme<\/button>/);
+  for (const section of ['people', 'invitations']) {
+    const body = (await app.inject({ url: `/admin/o/acme/${section}`, headers: { cookie: session } })).body;
+    assert.equal([...body.matchAll(/dis-btn--primary/g)].length, 1, section);
+  }
 });

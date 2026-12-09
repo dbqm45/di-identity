@@ -71,6 +71,9 @@ jobs:
       - name: contract/ is the pinned copy of dbqm45/di-contract
         if: github.event.action != 'edited'
         run: npm run contract:check
+      - name: src/admin/design/ is the pinned copy of dbqm45/di-contract design/
+        if: github.event.action != 'edited'
+        run: npm run design:check
       - name: Image builds
         if: github.event.action != 'edited'
         run: docker build -q -t service:ci .
