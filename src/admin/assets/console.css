@@ -105,7 +105,7 @@ a.dis-swtile:hover { background: var(--hover); }
 .dis-pill--problem { background: var(--problem-bg); border-color: var(--problem-line); color: var(--problem); }
 .dis-pill--neutral { background: var(--neutral-bg); border-color: var(--neutral-line); color: var(--neutral); }
 .ac-pill-text { white-space: normal; }
-.dis-tag, .role { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 8px; margin: 2px 4px 2px 0; box-sizing: border-box; border-radius: var(--radius-sm); font-size: 12px; font-weight: 500; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font-family: var(--font-mono); }
+.dis-tag, .role { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 0 8px; margin: 2px 4px 2px 0; white-space: nowrap; box-sizing: border-box; border-radius: var(--radius-sm); font-size: 12px; font-weight: 500; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font-family: var(--font-mono); }
 .role button { min-height: 0; height: 18px; width: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; }
 .role button:hover { color: var(--problem); background: transparent; }
 label.role { cursor: pointer; }
@@ -169,8 +169,8 @@ a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }
 .ac-app__roles { display: flex; flex-wrap: wrap; }
 .ac-app__note { font-size: 12px; font-weight: 600; color: var(--muted); }
 .ac-app.is-locked { background: var(--frame); box-shadow: none; }
-.ac-app.is-locked .dis-swtile__glyph { opacity: .5; filter: grayscale(1); box-shadow: none; }
-.ac-app.is-locked .ac-app__name, .ac-app.is-locked .ac-app__desc { opacity: .6; }
+.ac-app.is-locked .dis-swtile__glyph { filter: grayscale(1); color: var(--muted); box-shadow: none; }
+.ac-app.is-locked .ac-app__name { color: var(--ink-2); }
 
 /* ---------- A destructive action asked first ---------- */
 .ac-confirm { max-width: 560px; margin: var(--space-8) 0; }
@@ -190,7 +190,11 @@ a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }
   .dis-sidebar { width: auto; height: auto; position: static; gap: 10px; }
   .ac-main { padding: 0 8px 8px; }
   .ac-content { padding: var(--space-4); }
+  /* A table wider than a phone scrolls inside its own box (focusable, so it scrolls from the keyboard too). */
+  .ac-scroll { overflow-x: auto; }
 }
+.ac-content fieldset { min-width: 0; }
+.ac-content code { overflow-wrap: anywhere; }
 
 /* Sidebar: Connected (step 4) */
 .ac-conn { min-height: 32px; padding: 4px 12px; font-size: 14px; }

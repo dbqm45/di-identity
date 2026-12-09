@@ -294,6 +294,15 @@ KEYCLOAK_URL=http://localhost:8080 KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_
 KEYCLOAK_URL=http://localhost:8080 npm test        # z testem na prawdziwym Keycloak (test/keycloak.test.ts)
 ```
 
+Strony konsoli w Chromium (`browser-test/`, własny `package.json` z Playwright i axe-core, poza obrazem): każda strona
+w szerokości komputera i telefonu przechodzi reguły WCAG 2.2 A i AA (z kontrastem), nie przewija się w poziomie i nie
+ma błędu w konsoli przeglądarki (także odmowy CSP). Zrzuty trafiają do `browser-test/screenshots/`; CI (zadanie
+`browser`) zostawia je jako artefakt `admin-console-screenshots`.
+
+```sh
+cd browser-test && npm ci && npx playwright install chromium && npm test
+```
+
 Usługa lokalnie, obok innych aplikacji suity (porty: Flags API 3000, di-channels 3100, DI Definition 4317; Keycloak
 na 8180, bo 8080 bywa zajęty):
 
