@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.32] - 2026-12-09
+
+### Added
+
+- **admin:** show the console in the suite's design (#44)
+
 ## [0.1.31] - 2026-12-08
 
 ### Fixed
