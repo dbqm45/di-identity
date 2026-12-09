@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.33] - 2026-12-09
+
+### Added
+
+- **admin:** ask before a destructive action (#45)
+
 ## [0.1.32] - 2026-12-09
 
 ### Added
