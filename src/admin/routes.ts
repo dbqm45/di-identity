@@ -4,7 +4,7 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, type OperatingModelView, type ChannelsView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, confirmBody, type Confirmation, type OperatingModelView, type ChannelsView } from './pages.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
@@ -739,4 +739,109 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       return back(reply, org, 'agents');
     });
   }
+
+  // --- destructive actions asked first (docs/plan-admin-console-wyglad.md, step 2) ---
+  // A GET of the address a destructive form posts to shows what goes and what follows, with the same form behind a red
+  // button. It changes nothing; the POST keeps every check of its own and still works without this page.
+
+  type Section = 'people' | 'invitations' | 'sign-in' | 'agents' | 'operating-model';
+  const confirmFor = (section: Section, build: (org: string, session: AdminSession, request: FastifyRequest) => Promise<Confirmation | { status: number; message: string }>) =>
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const found = await sessionOf(request);
+      if (!found) return reply.redirect('/admin/login');
+      const org = (request.params as { org: string }).org;
+      if (!found.session.organizations.includes(org)) return html(reply, 404, refusal('No such organization.'));
+      const built = await build(org, found.session, request);
+      if ('status' in built) return html(reply, built.status, refusal(built.message));
+      return html(reply, 200, page({ session: found.session, org, section, apps: input.applications }, confirmBody(built, found.session.csrf)));
+    };
+  const peopleOf = async (org: string, id: string) => {
+    const people = ID.test(id) ? await input.directory.people(org) : [];
+    return { people, person: people.find((p) => p.id === id) };
+  };
+  const NO_PERSON = { status: 404, message: 'No such person in this organization.' };
+  const LAST_ADMIN = { status: 409, message: 'The organization would be left without its last administrator.' };
+
+  app.get('/admin/o/:org/people/:id/remove', confirmFor('people', async (org, _session, request) => {
+    const { id } = request.params as { id: string };
+    const { people, person } = await peopleOf(org, id);
+    if (!person) return NO_PERSON;
+    if (lastAdmin(people, id)) return LAST_ADMIN;
+    return {
+      question: `Remove ${person.name} from ${org}?`,
+      effects: [
+        person.roles.length ? `${person.name} loses every role in ${org}: ${person.roles.join(', ')}.` : `${person.name} holds no role in ${org}.`,
+        'The applications see it at their next sign-in; their suite account stays, and they can be added again.',
+      ],
+      action: `/admin/o/${org}/people/${id}/remove`, button: `Remove from ${org}`, cancel: `/admin/o/${org}/people`,
+    };
+  }));
+
+  app.get('/admin/o/:org/people/:id/revoke', confirmFor('people', async (org, _session, request) => {
+    const { id } = request.params as { id: string };
+    const role = String((request.query as Record<string, unknown>).role ?? '');
+    if (!productRole(role)) return { status: 400, message: 'No such product role.' };
+    const { people, person } = await peopleOf(org, id);
+    if (!person) return NO_PERSON;
+    if (!person.roles.includes(role)) return { status: 404, message: `${person.name} does not hold ${role} in ${org}.` };
+    if (role === ADMIN_ROLE && lastAdmin(people, id)) return LAST_ADMIN;
+    return {
+      question: `Take ${role} away from ${person.name}?`,
+      effects: [`${nameOf(role.split(':')[0]!)} no longer gives ${person.name} the ${role.split(':')[1]} role in ${org} from their next sign-in.`],
+      action: `/admin/o/${org}/people/${id}/revoke`, fields: { role }, button: 'Take the role away', cancel: `/admin/o/${org}/people`,
+    };
+  }));
+
+  app.get('/admin/o/:org/invitations/:id/revoke', confirmFor('invitations', async (org, _session, request) => {
+    const { id } = request.params as { id: string };
+    const invitation = UUID.test(id) ? (await input.store.invitations(org)).find((i) => i.id === id) : undefined;
+    if (!invitation || invitation.usedAt || invitation.revokedAt || invitation.expiresAt.getTime() <= now()) {
+      return { status: 404, message: 'No open invitation like that in this organization.' };
+    }
+    return {
+      question: 'Revoke this invitation?',
+      effects: [`It was for ${invitation.roles.join(', ')}, created by ${invitation.createdByName}.`, 'The link stops working at once; nobody has joined with it yet.'],
+      action: `/admin/o/${org}/invitations/${id}/revoke`, button: 'Revoke the invitation', cancel: `/admin/o/${org}/invitations`,
+    };
+  }));
+
+  app.get('/admin/o/:org/sign-in/remove', confirmFor('sign-in', async (org) => {
+    const provider = await input.directory.provider(org);
+    if (!provider) return { status: 404, message: 'This organization has no sign-in of its own.' };
+    return {
+      question: `Remove the sign-in of ${org}?`,
+      effects: [
+        `People with an address at ${provider.domain} can no longer sign in through ${provider.kind === 'saml' ? 'SAML' : 'OpenID Connect'} at ${provider.issuer}.`,
+        'They stay in the organization with their roles, and sign in again once another sign-in is set.',
+      ],
+      action: `/admin/o/${org}/sign-in/remove`, button: 'Remove the sign-in', cancel: `/admin/o/${org}/sign-in`,
+    };
+  }));
+
+  app.get('/admin/o/:org/agents/disable-all', confirmFor('agents', async (org) => {
+    const on = (await input.directory.agents(org)).filter((a) => a.enabled);
+    return {
+      question: `Turn off every agent of ${org}?`,
+      effects: [
+        on.length ? `${on.length === 1 ? '1 agent is' : `${on.length} agents are`} on now: ${on.map((a) => a.clientId).join(', ')}.` : 'No agent is on now.',
+        'New tokens stop at once; issued ones expire within minutes. Each agent can be turned on again on its own.',
+      ],
+      action: `/admin/o/${org}/agents/disable-all`, button: 'Turn off every agent', cancel: `/admin/o/${org}/agents`,
+    };
+  }));
+
+  app.get('/admin/o/:org/operating-model/remove', confirmFor('operating-model', async (org, session, request) => {
+    const type = String((request.query as Record<string, unknown>).type ?? '');
+    const view = await operatingModelView(session, org);
+    if (view.kind !== 'state') return { status: 409, message: 'The operating model cannot be read now.' };
+    if (!view.canEdit) return { status: 403, message: `Only a person with the admin role of DI Decision (${DECISION_ADMIN}) in ${org} changes the operating model.` };
+    const model = view.state.model;
+    if (!model?.types || !Object.hasOwn(model.types, type)) return { status: 404, message: 'No rule for that type.' };
+    return {
+      question: `Remove the rule for ${type}?`,
+      effects: ['Decisions of this type follow the default rule again.', 'DI Decision notes the change with your name.'],
+      action: `/admin/o/${org}/operating-model/remove`, fields: { type, base: model.updated_at ?? '' },
+      button: 'Remove the rule', cancel: `/admin/o/${org}/operating-model`,
+    };
+  }));
 }

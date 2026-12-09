@@ -107,6 +107,32 @@ ${groups}
 <div class="ac-content">${body}</div></div></main></div></body></html>`;
 }
 
+/**
+ * A destructive action asked first (docs/plan-admin-console-wyglad.md, step 2): the danger button on a page is a link
+ * here; this page names what goes and what follows, and its red button posts the same form the page used to post.
+ * Every text is escaped; `fields` become hidden inputs.
+ */
+export interface Confirmation {
+  question: string;
+  effects: string[];
+  action: string;
+  fields?: Record<string, string>;
+  button: string;
+  /** The page to go back to. */
+  cancel: string;
+}
+
+export function confirmBody(c: Confirmation, csrf: string): string {
+  const hidden = Object.entries(c.fields ?? {}).map(([k, v]) => `<input type="hidden" name="${escape(k)}" value="${escape(v)}">`).join('');
+  return `<section class="ac-confirm dis-pop" data-confirm="${escape(c.action)}"><div class="dis-pop__card ac-confirm__card">
+<h1>${escape(c.question)}</h1>${c.effects.length ? `<ul>${c.effects.map((e) => `<li>${escape(e)}</li>`).join('')}</ul>` : ''}
+<form method="post" action="${escape(c.action)}">${csrfField(csrf)}${hidden}<div class="ac-confirm__actions"><a class="dis-btn" href="${escape(c.cancel)}">Cancel</a><button type="submit" class="dis-btn--danger-solid">${escape(c.button)}</button></div></form>
+</div></section>`;
+}
+
+/** The danger button of a page: a link to its confirmation (a GET of the same address the form posts to). */
+const dangerLink = (href: string, label: string, extra = '') => `<a class="dis-btn dis-btn--danger" href="${href}"${extra}>${label}</a>`;
+
 /** A page outside the console's shell (a refusal, the invitation's end): one card in the middle. */
 function solo(title: string, inner: string): string {
   return `${head(title)}<body><main class="ac-solo"><div class="dis-pop"><div class="ac-solo__card">${inner}</div></div></main></body></html>`;
@@ -117,12 +143,12 @@ export function peopleBody(org: string, people: Person[], products: Record<strin
   const options = Object.entries(products).flatMap(([client, roles]) => roles.map((r) => `${client}:${r}`));
   const rows = people.map((p) => {
     const roles = p.roles.map((r) =>
-      `<span class="role">${escape(r)} <form class="inline" method="post" action="${base}/${escape(p.id)}/revoke">${csrfField(csrf)}<input type="hidden" name="role" value="${escape(r)}"><button type="submit" title="Take this role away">×</button></form></span>`).join('');
+      `<span class="role">${escape(r)} <a class="ac-role-x" href="${base}/${escape(p.id)}/revoke?role=${escape(encodeURIComponent(r))}" title="Take this role away" aria-label="Take ${escape(r)} away">×</a></span>`).join('');
     const legacy = p.legacyRoles.filter((r) => !p.roles.includes(r)).map((r) =>
       `<span class="role" title="Granted realm-wide before roles per organization: it gives nothing here; move it with identity roles migrate apply">${escape(r)} <span class="muted">(suite-wide, not in effect)</span></span>`).join('');
     const grant = `<form class="inline" method="post" action="${base}/${escape(p.id)}/grant">${csrfField(csrf)}<select name="role">${
       options.filter((o) => !p.roles.includes(o)).map((o) => `<option>${escape(o)}</option>`).join('')}</select> <button type="submit">Grant</button></form>`;
-    const remove = `<form class="inline" method="post" action="${base}/${escape(p.id)}/remove">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Remove from ${escape(org)}</button></form>`;
+    const remove = dangerLink(`${base}/${escape(p.id)}/remove`, `Remove from ${escape(org)}`);
     return `<tr><td>${escape(p.name)}<br><span class="muted">${escape(p.email)}</span></td><td>${roles + legacy || '<span class="muted">no role</span>'}<br>${grant}</td><td>${remove}</td></tr>`;
   });
   return `<h1>People</h1>
@@ -139,8 +165,8 @@ export function agentsBody(org: string, agents: AgentView[], csrf: string): stri
 <td><form class="inline" method="post" action="${base}/${escape(a.clientId)}/${action}">${csrfField(csrf)}<button type="submit">${a.enabled ? 'Turn off' : 'Turn on'}</button></form></td></tr>`;
   });
   return `<h1>Agents</h1>
-<form method="post" action="${base}/disable-all">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Turn off every agent of ${escape(org)}</button>
-<span class="muted">New tokens stop at once; issued ones expire within minutes.</span></form>
+<p>${dangerLink(`${base}/disable-all`, `Turn off every agent of ${escape(org)}`)}
+<span class="muted">New tokens stop at once; issued ones expire within minutes.</span></p>
 <table><thead><tr><th>Agent</th><th>State</th><th>Owner</th><th>Review by</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">No agents.</td></tr>'}</tbody></table>`;
 }
 
@@ -158,7 +184,7 @@ export function invitationsBody(org: string, invitations: Invitation[], products
   const rows = invitations.map((i) => {
     const state = stateOf(i);
     const revoke = state === 'open'
-      ? `<form class="inline" method="post" action="${base}/${escape(i.id)}/revoke" data-invitation="${escape(i.id)}">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Revoke</button></form>`
+      ? dangerLink(`${base}/${escape(i.id)}/revoke`, 'Revoke', ` data-invitation="${escape(i.id)}"`)
       : '';
     return `<tr><td>${escape(i.roles.join(', '))}</td><td>${escape(i.createdByName)}<br><span class="muted">${day(i.createdAt)}, until ${day(i.expiresAt)}</span></td><td>${escape(state)}</td><td>${revoke}</td></tr>`;
   });
@@ -178,8 +204,8 @@ export function signInBody(org: string, provider: OrgProvider | null, domains: s
       : `sign in at <code>${escape(provider?.issuer ?? '')}</code> (client <code>${escape(provider?.clientId ?? '')}</code>)`;
   const now = provider
     ? `<p>People with an address at <strong>${escape(provider.domain)}</strong> ${where}.</p>
-<form method="post" action="${base}/remove">${csrfField(csrf)}<button type="submit" class="dis-btn--danger">Remove this sign-in</button>
-<span class="muted">People it created stay in the organization but cannot sign in until another one is set.</span></form>`
+<p>${dangerLink(`${base}/remove`, 'Remove this sign-in')}
+<span class="muted">People it created stay in the organization but cannot sign in until another one is set.</span></p>`
     : '<p class="muted">No sign-in of your own yet: people sign in with Google.</p>';
   const field = (name: string, label: string, value = '', type = 'text', extra = '') =>
     `<p><label>${label}<br><input type="${type}" name="${name}" value="${escape(value)}" size="60" ${extra}></label></p>`;
@@ -463,7 +489,7 @@ ${fields(model ?? ({} as Rule), false)}
   const typeCards = model
     ? types.map(([t, r]) => `<section class="card" data-rule="${escape(t)}"><h2><code>${escape(t)}</code></h2><form method="post" action="${base}/rule">${hidden}<input type="hidden" name="type" value="${escape(t)}">
 ${fields(r, true)}<button type="submit">Save</button></form>
-<form method="post" action="${base}/remove">${hidden}<input type="hidden" name="type" value="${escape(t)}"><button type="submit" class="dis-btn--danger">Remove this rule</button> <span class="muted">The type follows the default rule again.</span></form></section>`)
+<p>${dangerLink(`${base}/remove?type=${escape(encodeURIComponent(t))}`, 'Remove this rule')} <span class="muted">The type follows the default rule again.</span></p></section>`)
     : [];
   const suggestions = state.types.filter((t) => !model?.types?.[t]);
   const addCard = model
