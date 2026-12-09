@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.36] - 2026-12-09
+
+### Fixed
+
+- **admin:** meet WCAG 2.2 AA and fit phones, checked in Chromium (#48)
+
 ## [0.1.35] - 2026-12-09
 
 ### Added
