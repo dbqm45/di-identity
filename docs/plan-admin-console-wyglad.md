@@ -1,6 +1,6 @@
 # Admin Console w wyglądzie suity i strona startowa — plan
 
-Stan: 2026-12-09, **propozycja; decyzje 1–6 czekają na właściciela** (niżej). Źródło zakresu: `dbqm45/pdi`
+Stan: 2026-12-09, **decyzje 1–6 przyjęte przez właściciela 2026-12-09** (rekomendacje niżej bez zmian). Źródło zakresu: `dbqm45/pdi`
 `docs/plan-budowy-suity.md` §8.1a, krok 2 (Admin Console: powłoka i jej strony, a w tym kroku także strona startowa
 suity dla każdego członka organizacji). Wygląd: „DI Suite Design System” (zasady, tokeny, komponenty `dis-*`), ekrany
 w kanwie „DI Suite — wspólny design v3”, tokeny w `dbqm45/di-contract` `design/` (od `dbqm45/di-contract#83`).
@@ -31,7 +31,7 @@ w kanwie „DI Suite — wspólny design v3”, tokeny w `dbqm45/di-contract` `d
   robi React, tu robi HTML i CSS (`<details>` dla rozwijanych menu, osobna strona albo `:target` dla okna).
 - Treść stron i reguły dostępu się nie zmieniają: zmienia się wygląd i dochodzi strona startowa.
 
-## Decyzje do podjęcia
+## Decyzje właściciela (2026-12-09)
 
 1. **Skąd tokeny.** `contract/` przypina się do tagu `contract-v*`, a `design/` leży poza kontraktem i nie ma
    własnych tagów. Propozycja: osobny pin `tools/design-pin.json` z commitem `main` di-contract
