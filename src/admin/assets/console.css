@@ -185,9 +185,22 @@ a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }
 .ac-solo__card { background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); padding: var(--space-6); }
 .ac-solo h1 { margin: 0 0 var(--space-3); font-size: var(--text-card-title-size); }
 
+/* The folding menu (phone only): on a wide screen its box is transparent to the sidebar's layout. */
+.ac-menu { display: contents; }
+.ac-menu-toggle, .ac-menu-button { display: none; }
+.ac-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 @media (max-width: 1023px) {
   .ac-shell { flex-direction: column; }
   .dis-sidebar { width: auto; height: auto; position: static; gap: 10px; }
+  .dis-sidebar__app { padding-bottom: 0; }
+  .dis-sidebar__app-text { flex: 1; }
+  .ac-menu-toggle { display: block; position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; }
+  .ac-menu-button { display: flex; }
+  .ac-menu-toggle:focus-visible + .dis-sidebar__app .ac-menu-button { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .ac-menu-toggle:checked + .dis-sidebar__app .ac-menu-button { background: var(--nav-active); }
+  .ac-menu { display: none; }
+  .ac-menu-toggle:checked ~ .ac-menu { display: flex; flex-direction: column; gap: 10px; }
   .ac-main { padding: 0 8px 8px; }
   .ac-content { padding: var(--space-4); }
   /* A table wider than a phone scrolls inside its own box (focusable, so it scrolls from the keyboard too). */

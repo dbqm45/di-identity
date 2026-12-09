@@ -120,3 +120,40 @@ for (const p of PAGES) {
     });
   }
 }
+
+test('phone: the menu folds under the Menu button and opens with a click or the keyboard; on a wide screen it is always open', async () => {
+  const phone = await open('/admin/o/acme/people', admin, VIEWPORTS.phone);
+  try {
+    const people = phone.page.locator('.dis-sidebar a.dis-snav', { hasText: 'People' });
+    const button = phone.page.locator('label.ac-menu-button');
+    assert.equal(await people.isVisible(), false, 'folded at first');
+    assert.equal(await button.isVisible(), true);
+    const height = (await phone.page.locator('.dis-sidebar').boundingBox())!.height;
+    assert.ok(height < 80, `the folded sidebar is one row, not ${height}px`);
+    await button.click();
+    assert.equal(await people.isVisible(), true, 'open after a click');
+    await phone.page.screenshot({ path: new URL('menu-open-phone.png', SHOTS).pathname, fullPage: true });
+    assert.deepEqual((await axe(phone.page)).map((v) => v.id), []);
+    await button.click();
+    assert.equal(await people.isVisible(), false, 'folded again');
+    assert.deepEqual(phone.errors, []);
+  } finally {
+    await phone.page.context().close();
+  }
+  const keys = await open('/admin/o/acme/people', admin, VIEWPORTS.phone);
+  try {
+    await keys.page.keyboard.press('Tab');
+    assert.equal(await keys.page.evaluate(() => document.activeElement?.id), 'ac-menu', 'the first stop is the menu');
+    await keys.page.keyboard.press('Space');
+    assert.equal(await keys.page.locator('.dis-sidebar a.dis-snav', { hasText: 'People' }).isVisible(), true, 'open from the keyboard');
+  } finally {
+    await keys.page.context().close();
+  }
+  const desk = await open('/admin/o/acme/people', admin, VIEWPORTS.desktop);
+  try {
+    assert.equal(await desk.page.locator('label.ac-menu-button').isVisible(), false);
+    assert.equal(await desk.page.locator('.dis-sidebar a.dis-snav', { hasText: 'People' }).isVisible(), true);
+  } finally {
+    await desk.page.context().close();
+  }
+});
