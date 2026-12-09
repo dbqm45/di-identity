@@ -4,8 +4,15 @@ import { readFileSync } from 'node:fs';
 /**
  * The console's stylesheet and fonts (docs/plan-admin-console-wyglad.md, decisions 1–3): the suite's tokens pinned in
  * src/admin/design/tokens.css, then src/admin/assets/console.css, served as one file whose name carries a hash of its
- * content, so it may be cached for good; Inter is served from here too (no outside address in the CSP).
+ * content, so it may be cached for good; Inter and the tools' logos are served from here too (no outside address in
+ * the CSP).
  */
+/** The tools with a logo in src/admin/assets/logos/ (simple-icons, CC0); any other tool gets the initials tile. */
+export const TOOL_LOGOS = ['github', 'jira', 'confluence', 'figma', 'openapi', 'miro'] as const;
+
+/** The address of a tool's logo, or null when it has none. */
+export const logoOf = (tool: string): string | null => ((TOOL_LOGOS as readonly string[]).includes(tool) ? `/admin/assets/logo-${tool}.svg` : null);
+
 export interface Asset {
   type: string;
   body: Buffer;
@@ -20,6 +27,7 @@ export function consoleAssets(): { stylesheet: string; assets: Map<string, Asset
     [stylesheet, { type: 'text/css; charset=utf-8', body: css }],
     ['inter-latin.woff2', { type: 'font/woff2', body: read('./assets/fonts/inter-latin.woff2') }],
     ['inter-latin-ext.woff2', { type: 'font/woff2', body: read('./assets/fonts/inter-latin-ext.woff2') }],
+    ...TOOL_LOGOS.map((id): [string, Asset] => [`logo-${id}.svg`, { type: 'image/svg+xml', body: read(`./assets/logos/${id}.svg`) }]),
   ]);
   return { stylesheet: `/admin/assets/${stylesheet}`, assets };
 }

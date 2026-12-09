@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
-import { statesNotReported, type ConnectionStateSource, type ToolView } from './connections.ts';
+import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
 import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, confirmBody, homeBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView } from './pages.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
@@ -27,6 +27,8 @@ export const ADMIN_LOGIN_COOKIE = 'di_admin_login';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_TTL_MS = 10 * 60 * 1000;
 const TIMEOUT_MS = 5000;
+/** How long the sidebar's Connected section shows a reading before asking the applications again (step 4). */
+const SIDEBAR_STATES_MS = 5 * 60 * 1000;
 const ADMIN_ROLE = 'di-admin:admin';
 const ORG = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -262,7 +264,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const url = a.clientId === 'di-admin' ? (isAdmin ? `/admin/o/${org}/people` : null) : a.url;
       return { clientId: a.clientId, name: a.name, description: a.description, roles: own, url };
     });
-    return html(reply, 200, page({ session: found.session, org, section: 'home', apps: input.applications }, homeBody(org, found.session.name, apps)));
+    const connected = isAdmin ? await connectedFor(org) : undefined;
+    return html(reply, 200, page({ session: found.session, org, section: 'home', apps: input.applications, connected }, homeBody(org, found.session.name, apps)));
   });
 
   /** What the organization has on (every application unless an admin turned it off), and the products limited to those. */
@@ -270,6 +273,23 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     const all = [...new Set([...Object.keys(input.products), ...input.applications.map((a) => a.clientId)])];
     const on = appsOn(all, await input.store.appsOff(org));
     return { on, products: Object.fromEntries(Object.entries(input.products).filter(([client]) => on.has(client))) };
+  };
+  /**
+   * The sidebar's Connected section (step 4): the states of the last reading, kept SIDEBAR_STATES_MS per organization so
+   * a page does not ask every application. A stale reading is shown at once and refreshed behind it; only the first
+   * reading of an organization is waited for. A failing source leaves every state unknown.
+   */
+  const sidebarStates = new Map<string, { at: number; states: Record<string, ConnectionState>; refreshing?: Promise<void> }>();
+  const readStates = async (org: string) => {
+    const states = await (input.connectionStates ?? statesNotReported)(org).catch(() => ({}));
+    sidebarStates.set(org, { at: now(), states });
+    return states;
+  };
+  const connectedFor = async (org: string): Promise<ConnectedTool[]> => {
+    const kept = sidebarStates.get(org);
+    if (!kept) return connectedTools(input.connections, await readStates(org));
+    if (now() - kept.at >= SIDEBAR_STATES_MS && !kept.refreshing) kept.refreshing = readStates(org).then(() => {});
+    return connectedTools(input.connections, kept.states);
   };
   const nameOf = (clientId: string) => input.applications.find((a) => a.clientId === clientId)?.name ?? clientId;
 
@@ -286,7 +306,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
     if (!found.session.organizations.includes(org)) return notAdmin(reply, found.session, org);
-    const ctx = { session: found.session, org, section, apps: input.applications };
+    // The Connections page reads the states itself and leaves them for the sidebar.
+    const states = section === 'connections' ? await readStates(org) : undefined;
+    const ctx = { session: found.session, org, section, apps: input.applications, connected: states ? connectedTools(input.connections, states) : await connectedFor(org) };
     if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), (await onIn(org)).products, found.session.csrf)));
     if (section === 'invitations') {
       return html(reply, 200, page(ctx, invitationsBody(org, await input.store.invitations(org), (await onIn(org)).products, found.session.csrf, new Date(now()))));
@@ -302,8 +324,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     }
     if (section === 'connections') {
       // The page renders whatever the applications answer; a failing source only leaves every state unknown.
-      const states = await (input.connectionStates ?? statesNotReported)(org).catch(() => ({}));
-      return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states, now())));
+      return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states ?? {}, now())));
     }
     if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(found.session, org))));
     if (section === 'channels') return html(reply, 200, page(ctx, channelsBody(org, await channelsView(found.session, org))));

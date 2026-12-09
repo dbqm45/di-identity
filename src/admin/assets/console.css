@@ -191,3 +191,12 @@ a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }
   .ac-main { padding: 0 8px 8px; }
   .ac-content { padding: var(--space-4); }
 }
+
+/* Sidebar: Connected (step 4) */
+.ac-conn { min-height: 32px; padding: 4px 12px; font-size: 14px; }
+.ac-conn__logo { flex: none; width: 18px; height: 18px; }
+.ac-tile-18 { width: 18px; height: 18px; border-radius: 5px; font-size: 9px; }
+.ac-conn .dis-pill { height: 22px; padding: 0 8px 0 6px; font-size: 11px; }
+.ac-conn__state { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.ac-conn.is-off .ac-conn__logo { filter: grayscale(1); opacity: .5; }
+.ac-conn.is-off .dis-snav__label { color: var(--muted); }

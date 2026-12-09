@@ -163,6 +163,13 @@ konsola nic za nią nie przechowuje. Katalog jest stały, w kodzie (`TOOLS` w `s
   odrzucony, odpowiedź niezgodna), nigdy treść odpowiedzi. Aplikacje bez adresu albo sekretu nie są pytane („State not
   reported yet”). Karta „N connections need attention” liczy błędy i wygasłe zgody.
 - Odpowiedzi są trzymane w pamięci 60 s na organizację (także nieudane), więc odświeżanie strony nie obciąża aplikacji.
+- **Sekcja Connected** w menu bocznym (tylko dla administratora organizacji, na każdej stronie konsoli i na stronie
+  startowej): każde narzędzie, którego używa jakaś aplikacja, z logo i jednym stanem z ostatniego odczytu: Attention
+  (któraś aplikacja zgłasza błąd albo wygasłą zgodę), Connected, Unknown, albo przygaszone „Connect”, gdy żadna nie jest
+  połączona. Wiersz prowadzi do sekcji narzędzia na stronie Connections. Odczyt jest trzymany 5 minut na organizację:
+  starszy pokazuje się od razu i odświeża w tle, strona Connections zawsze czyta na nowo i zostawia odczyt menu. Logo z
+  [simple-icons](https://github.com/simple-icons/simple-icons) (CC0) w `src/admin/assets/logos/`; Slacka tam nie ma, więc
+  ma kafelek z inicjałami.
 
 ### Operating model (AC3)
 

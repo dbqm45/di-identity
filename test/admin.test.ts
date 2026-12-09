@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
 import { DirectoryError, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
 import { suiteApplications, type Application } from '../src/admin/apps.ts';
-import { suiteConnections, TOOLS, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
+import { connectedTools, suiteConnections, TOOLS, type ConnectionState, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
 import { applicationConnectionStates, reportingApps } from '../src/admin/connection-states.ts';
 import { fakeApp, summary, type FakeApp } from './fake-app.ts';
 import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
@@ -630,13 +630,13 @@ test('AC-34: names, descriptions and connections from the file are escaped', asy
   const { app, issuer } = setup({ applications });
   const { session } = await signIn(app, issuer);
   const body = (await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body;
-  assert.doesNotMatch(body, /<img|<script|"><script/);
+  assert.doesNotMatch(body, /<img src=x|<script|"><script/);
   assert.match(body, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
 });
 
 // --- Connections step 1: the tools each application connects to (docs/plan-admin-console-connections.md) ---
 
-const toolOf = (body: string, id: string) => new RegExp(`data-tool="${id}">([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
+const toolOf = (body: string, id: string) => new RegExp(`id="tool-${id}" data-tool="${id}">([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
 /** A page without its inline icons, so a state reads as its pill: `<span class="dis-pill dis-pill--ok"><span>On</span></span>`. */
 const plain = (body: string) => body.replace(/<svg[\s\S]*?<\/svg>/g, '');
 const rowOf = (body: string, key: string) => new RegExp(`<tr data-use="${key}">([\\s\\S]*?)</tr>`).exec(plain(body))?.[1] ?? '';
@@ -666,7 +666,7 @@ test('AC-36: every tool of the catalogue with its applications, Miro "Not availa
   const res = await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } });
   assert.doesNotMatch(res.body, /<script/i);
   assert.match(String(res.headers['content-security-policy']), /default-src 'none'/);
-  const tools = [...res.body.matchAll(/<section class="app tool" data-tool="([^"]+)">/g)].map((m) => m[1]);
+  const tools = [...res.body.matchAll(/<section class="app tool" id="tool-([^"]+)" data-tool="\1">/g)].map((m) => m[1]);
   assert.deepEqual(tools, ['github', 'jira', 'confluence', 'figma', 'openapi', 'slack', 'miro']);
   assert.deepEqual([...toolOf(res.body, 'github').matchAll(/data-use="([^"]+)"/g)].map((m) => m[1]), ['di-release:github', 'di-decision:github', 'di-agent-factory:github']);
   assert.deepEqual([...toolOf(res.body, 'jira').matchAll(/data-use="([^"]+)"/g)].map((m) => m[1]), ['di-release:jira', 'di-definition:jira']);
@@ -740,7 +740,7 @@ test('AC-39: names and texts of the catalogue are escaped', async () => {
   const { app, issuer } = setup({ connections });
   const { session } = await signIn(app, issuer);
   const body = (await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } })).body;
-  assert.doesNotMatch(body, /<img|<script|data-tool="x"><b/);
+  assert.doesNotMatch(body, /<img src=x|<script|data-tool="x"><b|data-connected="x"><b/);
   assert.match(body, /data-tool="x&quot;&gt;&lt;b"/);
   assert.match(body, /&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;/);
 });
@@ -807,7 +807,7 @@ test('AC-41: names and errors reported by an application are escaped', async () 
     (org) => ({ kind: 'json', body: summary('di-definition', org, []) }),
   );
   const body = await load();
-  assert.doesNotMatch(body, /<img/);
+  assert.doesNotMatch(body, /<img src=x/);
   assert.match(rowOf(body, 'di-release:github'), /<span>Error<\/span><\/span> <span class="error">&lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span><br><span class="muted">connected by &lt;img src=x onerror=alert\(1\)&gt;&quot;&#39;&amp;<\/span>/);
   assert.match(rowOf(body, 'di-release:jira'), /revoked \(&lt;img src=x/);
 });
@@ -1418,4 +1418,92 @@ test('HM-03: a member of no role yet is told whom to ask; the joined page leads 
   const body = (await app.inject({ url: '/admin/o/acme', headers: { cookie: session! } })).body;
   assert.match(body, /You hold no role in acme yet: ask an administrator of acme for one\./);
   assert.match(joinedPage('acme', ['di-release:viewer']), /<a class="dis-btn dis-btn--primary" href="\/admin">Open your start page<\/a>/);
+});
+
+const connectedOf = (body: string) => /<nav class="dis-sidebar__group" aria-label="Connected" data-section="connected">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
+const connectedRow = (body: string, tool: string) => new RegExp(`<a class="dis-snav ac-conn[^"]*" data-connected="${tool}"[^>]*>[\\s\\S]*?</a>`).exec(connectedOf(body))?.[0] ?? '';
+
+test('CN-01: one state per tool over its applications: attention before connected before not connected, else unknown; unused tools left out', () => {
+  const tools: ToolView[] = suiteConnections({});
+  const states: Record<string, ConnectionState> = {
+    'di-release:github': { kind: 'connected' }, 'di-decision:github': { kind: 'error', error: 'x' },
+    'di-release:jira': { kind: 'connected' }, 'di-definition:jira': { kind: 'not_connected' },
+    'di-definition:confluence': { kind: 'not_connected' },
+    'di-definition:figma': { kind: 'unavailable', reason: 'no answer in time' },
+    'di-definition:openapi': { kind: 'not_reported' },
+  };
+  assert.deepEqual(connectedTools(tools, states).map((t) => `${t.id}=${t.state}`), [
+    'github=attention', 'jira=connected', 'confluence=not_connected', 'figma=unknown', 'openapi=unknown', 'slack=unknown',
+  ]);
+  assert.equal(connectedTools(tools, { 'di-release:jira': { kind: 'expired' } }).find((t) => t.id === 'jira')?.state, 'attention');
+});
+
+test('CN-02: an admin sees Connected in the sidebar on every page: logo, state pill, a dimmed "Connect" for one not connected, links to Connections', async () => {
+  const connectionStates: ConnectionStateSource = async () => ({
+    'di-release:github': { kind: 'connected' }, 'di-release:jira': { kind: 'expired' }, 'di-definition:confluence': { kind: 'not_connected' },
+  });
+  const { app, issuer } = setup({ connectionStates });
+  const { session } = await signIn(app, issuer);
+  for (const url of ['/admin/o/acme', '/admin/o/acme/people', '/admin/o/acme/connections', '/admin/o/acme/log']) {
+    const body = (await app.inject({ url, headers: { cookie: session } })).body;
+    assert.deepEqual([...connectedOf(body).matchAll(/data-connected="([^"]+)"/g)].map((m) => m[1]), ['github', 'jira', 'confluence', 'figma', 'openapi', 'slack'], url);
+  }
+  const body = plain((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session } })).body);
+  assert.match(connectedRow(body, 'github'), /^<a class="dis-snav ac-conn" data-connected="github" href="\/admin\/o\/acme\/connections#tool-github"><img class="ac-conn__logo" src="\/admin\/assets\/logo-github\.svg" alt="" width="18" height="18"><span class="dis-snav__label">GitHub<\/span><span class="dis-pill dis-pill--ok" data-state="connected"><span>Connected<\/span><\/span><\/a>$/);
+  assert.match(connectedRow(body, 'jira'), /<span class="dis-pill dis-pill--problem" data-state="attention"><span>Attention<\/span>/);
+  assert.match(connectedRow(body, 'confluence'), /^<a class="dis-snav ac-conn is-off"[\s\S]*<span class="ac-conn__state" data-state="not_connected">Connect<\/span><\/a>$/);
+  assert.match(connectedRow(body, 'figma'), /<span class="dis-pill dis-pill--neutral" data-state="unknown"><span>Unknown<\/span>/);
+  assert.match(connectedRow(body, 'slack'), /<span class="dis-mark-tile ac-conn__logo ac-tile-18" aria-hidden="true">S<\/span>/, 'no logo: the initials tile');
+  assert.doesNotMatch(connectedOf(body), /Miro/, 'a tool no application uses is left out');
+  const connections = (await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } })).body;
+  for (const id of ['github', 'jira', 'confluence', 'figma', 'openapi', 'slack', 'miro']) assert.match(connections, new RegExp(`<section class="app tool" id="tool-${id}"`));
+});
+
+test('CN-03: a member sees no Connected section and the applications are not asked for them', async () => {
+  let asked = 0;
+  const { app, issuer } = setup({ connectionStates: async () => { asked++; return {}; } });
+  issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub: 'p-ola', name: 'Ola Test', resource_access: {}, organization: { acme: { groups: [] } } });
+  const { session } = await signIn(app, issuer);
+  const body = (await app.inject({ url: '/admin/o/acme', headers: { cookie: session! } })).body;
+  assert.doesNotMatch(body, /data-section="connected"|ac-conn/);
+  assert.equal(asked, 0);
+});
+
+test('CN-04: the sidebar keeps a reading 5 minutes; a stale one is shown at once and refreshed behind; the Connections page always reads', async () => {
+  let clock = Date.parse('2026-12-09T12:00:00Z');
+  let asked = 0;
+  let kind: ConnectionState['kind'] = 'connected';
+  const connectionStates: ConnectionStateSource = async () => { asked++; return { 'di-release:github': { kind } as ConnectionState }; };
+  const { app, issuer } = setup({ now: () => clock, connectionStates });
+  const { session } = await signIn(app, issuer);
+  const github = async (url: string) => /data-state="([^"]+)"/.exec(connectedRow((await app.inject({ url, headers: { cookie: session } })).body, 'github'))?.[1];
+  assert.equal(await github('/admin/o/acme/people'), 'connected');
+  assert.equal(await github('/admin/o/acme/agents'), 'connected');
+  assert.equal(asked, 1, 'one reading for both pages');
+  kind = 'error';
+  clock += 4 * 60 * 1000;
+  assert.equal(await github('/admin/o/acme/people'), 'connected');
+  assert.equal(asked, 1, 'still within 5 minutes');
+  clock += 2 * 60 * 1000;
+  assert.equal(await github('/admin/o/acme/people'), 'connected', 'the stale reading is shown at once');
+  assert.equal(asked, 2, 'and refreshed behind it');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await github('/admin/o/acme/people'), 'attention');
+  kind = 'connected';
+  assert.equal(await github('/admin/o/acme/connections'), 'connected', 'the Connections page reads and leaves its reading for the sidebar');
+  assert.equal(asked, 3);
+  assert.equal(await github('/admin/o/acme/people'), 'connected');
+  assert.equal(asked, 3);
+});
+
+test('CN-05: the logos are served as SVG images without script, cached for good; an unknown one is 404', async () => {
+  const { app } = setup();
+  for (const id of ['github', 'jira', 'confluence', 'figma', 'openapi', 'miro']) {
+    const res = await app.inject({ url: `/admin/assets/logo-${id}.svg` });
+    assert.equal(res.statusCode, 200, id);
+    assert.equal(res.headers['content-type'], 'image/svg+xml');
+    assert.match(String(res.headers['cache-control']), /immutable/);
+    assert.match(res.body, /^<svg viewBox="0 0 24 24" xmlns="http:\/\/www\.w3\.org\/2000\/svg"><path fill="#[0-9A-F]{6}" d="[^"]+"\/><\/svg>\n?$/);
+  }
+  assert.equal((await app.inject({ url: '/admin/assets/logo-slack.svg' })).statusCode, 404);
 });

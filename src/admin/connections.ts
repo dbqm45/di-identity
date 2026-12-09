@@ -135,3 +135,32 @@ export const stateKey = (app: string, tool: string): string => `${app}:${tool}`;
 
 /** No application reports its state, and the console asks none (no application configured, and the tests' default). */
 export const statesNotReported: ConnectionStateSource = async () => ({});
+
+/** A tool in the sidebar's Connected section: its state over every application that uses it. */
+export interface ConnectedTool {
+  id: string;
+  name: string;
+  /**
+   * - `attention`: some application reports an error or an expired consent;
+   * - `connected`: some application reports it connected, none needs attention;
+   * - `not_connected`: none reports it connected and at least one says not connected;
+   * - `unknown`: no application reports a state for it (not asked, not answering, or not reporting).
+   */
+  state: 'attention' | 'connected' | 'not_connected' | 'unknown';
+}
+
+/**
+ * The sidebar's Connected section (docs/plan-admin-console-wyglad.md, step 4): every tool some application uses, with
+ * one state over its applications' reported states. A tool no application uses is left out (the Connections page
+ * says it is not available).
+ */
+export function connectedTools(tools: ToolView[], states: Record<string, ConnectionState>): ConnectedTool[] {
+  return tools.filter((t) => t.uses.length).map((t) => {
+    const kinds = t.uses.map((u) => states[stateKey(u.app, t.id)]?.kind ?? 'unknown');
+    const state: ConnectedTool['state'] = kinds.some((k) => k === 'error' || k === 'expired') ? 'attention'
+      : kinds.includes('connected') ? 'connected'
+        : kinds.includes('not_connected') ? 'not_connected'
+          : 'unknown';
+    return { id: t.id, name: t.name, state };
+  });
+}
