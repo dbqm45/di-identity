@@ -17,7 +17,7 @@ export const escape = (value: unknown): string =>
 interface PageContext {
   session: AdminSession;
   org: string;
-  section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log';
+  section: 'home' | 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log';
   /** The suite's applications for the app switcher (their address only from configuration). */
   apps?: Pick<Application, 'clientId' | 'name' | 'url'>[];
 }
@@ -28,6 +28,7 @@ const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${e
 const svg = (paths: string, size = 18) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const ICONS = {
+  home: '<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-6h4v6"/>',
   people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
   invitations: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   'sign-in': '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7"/><path d="m16 7 3 3"/><path d="m14 9 2 2"/>',
@@ -82,29 +83,70 @@ function appSwitcher(apps: NonNullable<PageContext['apps']>): string {
 export function page(ctx: PageContext, body: string): string {
   const org = escape(ctx.org);
   const link = ([section, label]: [PageContext['section'], string]) =>
-    `<a class="dis-snav${section === ctx.section ? ' is-active" aria-current="page' : ''}" href="/admin/o/${org}/${section}">${svg(ICONS[section])}<span class="dis-snav__label">${label}</span></a>`;
-  const groups = NAV.map(({ group, items }) =>
-    `<nav class="dis-sidebar__group" aria-label="${group || 'Log'}">${group ? `<div class="dis-sidebar__label">${group}</div>` : ''}${items.map(link).join('')}</nav>`).join('<div class="dis-sidebar__rule"></div>');
+    `<a class="dis-snav${section === ctx.section ? ' is-active" aria-current="page' : ''}" href="/admin/o/${org}${section === 'home' ? '' : `/${section}`}">${svg(ICONS[section])}<span class="dis-snav__label">${label}</span></a>`;
+  // The console's pages only for an admin of this organization; every member has the start page.
+  const isAdmin = ctx.session.organizations.includes(ctx.org);
+  const groups = [
+    `<nav class="dis-sidebar__group" aria-label="Start">${link(['home', 'Home'])}</nav>`,
+    ...(isAdmin ? NAV.map(({ group, items }) =>
+      `<nav class="dis-sidebar__group" aria-label="${group || 'Log'}">${group ? `<div class="dis-sidebar__label">${group}</div>` : ''}${items.map(link).join('')}</nav>`) : []),
+  ].join('<div class="dis-sidebar__rule"></div>');
   const wsInner = `<span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(ctx.org))}</span><span class="dis-ws__text"><span class="dis-ws__name">${org}</span><span class="dis-ws__org">Organization</span></span>`;
-  const others = ctx.session.organizations.filter((o) => o !== ctx.org);
+  const others = [...new Set([...(ctx.session.memberOf ?? []), ...ctx.session.organizations])].filter((o) => o !== ctx.org);
+  // Another organization opens on the same console page where this person administers it, else on its start page.
+  const there = (o: string) => (ctx.section !== 'home' && ctx.session.organizations.includes(o) ? `/${ctx.section}` : '');
   const ws = others.length
     ? `<details class="ac-ws"><summary class="dis-ws">${wsInner}${svg(ICONS.chevron, 16)}</summary><div class="ac-ws__menu dis-pop"><div class="dis-pop__card">${
-      others.map((o) => `<a class="dis-snav" href="/admin/o/${escape(o)}/${ctx.section}"><span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(o))}</span><span class="dis-snav__label">${escape(o)}</span></a>`).join('')}</div></div></details>`
+      others.map((o) => `<a class="dis-snav" href="/admin/o/${escape(o)}${there(o)}"><span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(o))}</span><span class="dis-snav__label">${escape(o)}</span></a>`).join('')}</div></div></details>`
     : `<div class="dis-ws">${wsInner}</div>`;
-  const here = NAV.flatMap((g) => g.items).find(([s]) => s === ctx.section)?.[1] ?? '';
-  return `${head(`${here} · ${ctx.org} · Admin Console`)}<body><div class="ac-shell">
+  const here = ctx.section === 'home' ? 'Home' : (NAV.flatMap((g) => g.items).find(([s]) => s === ctx.section)?.[1] ?? '');
+  const product = ctx.section === 'home' ? 'DI Suite' : 'Admin Console';
+  return `${head(`${here} · ${ctx.org} · ${product}`)}<body><div class="ac-shell">
 <aside class="dis-sidebar">
-<div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">Admin Console</span><span class="dis-sidebar__app-code">DI Suite</span></span></div>
+<div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">${product}</span><span class="dis-sidebar__app-code">${ctx.section === 'home' ? 'Start' : 'DI Suite'}</span></span></div>
 ${ws}
 ${groups}
 <div class="ac-sidebar__spacer"></div>
-<div class="dis-sidebar__user"><span class="dis-avatar dis-avatar--me" aria-hidden="true">${escape(initials(ctx.session.name))}</span><span class="dis-sidebar__user-text"><span class="dis-sidebar__user-name">${escape(ctx.session.name)}</span><span class="dis-sidebar__user-role">Admin</span></span>
+<div class="dis-sidebar__user"><span class="dis-avatar dis-avatar--me" aria-hidden="true">${escape(initials(ctx.session.name))}</span><span class="dis-sidebar__user-text"><span class="dis-sidebar__user-name">${escape(ctx.session.name)}</span><span class="dis-sidebar__user-role">${isAdmin ? 'Admin' : 'Member'}</span></span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit" class="dis-btn--ghost">Sign out</button></form></div>
 </aside>
 <main class="ac-main"><div class="ac-card">
-<header class="dis-topbar"><nav class="dis-crumbs" aria-label="Breadcrumb">Admin Console<span class="dis-crumbs__sep">/</span>${org}<span class="dis-crumbs__sep">/</span><span class="dis-crumbs__here" aria-current="page">${here}</span></nav>
+<header class="dis-topbar"><nav class="dis-crumbs" aria-label="Breadcrumb">${product}<span class="dis-crumbs__sep">/</span>${org}<span class="dis-crumbs__sep">/</span><span class="dis-crumbs__here" aria-current="page">${here}</span></nav>
 <div class="dis-topbar__right">${appSwitcher(ctx.apps ?? [])}</div></header>
 <div class="ac-content">${body}</div></div></main></div></body></html>`;
+}
+
+/** An application on the start page: the person's roles in it (empty = no access) and its address, if any. */
+export interface HomeApp {
+  clientId: string;
+  name: string;
+  description: string;
+  roles: string[];
+  url: string | null;
+}
+
+/**
+ * The suite's start page (docs/plan-admin-console-wyglad.md, decision 6): "Your apps" where the person holds a role in
+ * the organization, "More in the suite" for the rest turned on there. A link only to an address from configuration.
+ */
+export function homeBody(org: string, name: string, apps: HomeApp[]): string {
+  const tile = (a: HomeApp) => {
+    const inner = `<span class="dis-swtile__glyph" aria-hidden="true">${escape(initials(a.name))}</span><span class="ac-app__text"><span class="ac-app__name">${escape(a.name)}</span>${
+      a.description ? `<span class="ac-app__desc">${escape(a.description)}</span>` : ''}${
+      a.roles.length ? `<span class="ac-app__roles">${a.roles.map((r) => `<span class="dis-tag">${escape(r)}</span>`).join('')}</span>` : '<span class="ac-app__note">No access</span>'}${
+      a.roles.length && !a.url ? '<span class="ac-app__note">No page to open here</span>' : ''}</span>`;
+    if (!a.roles.length) return `<div class="ac-app is-locked" data-app="${escape(a.clientId)}">${inner}</div>`;
+    return a.url
+      ? `<a class="ac-app" data-app="${escape(a.clientId)}" href="${escape(a.url)}"${a.url.startsWith('/') ? '' : ' rel="noopener noreferrer"'}>${inner}</a>`
+      : `<div class="ac-app" data-app="${escape(a.clientId)}">${inner}</div>`;
+  };
+  const yours = apps.filter((a) => a.roles.length);
+  const more = apps.filter((a) => !a.roles.length);
+  const first = name.split(/\s+/)[0] ?? name;
+  return `<h1>Welcome, ${escape(first)}</h1>
+<p class="muted">The applications of the suite in ${escape(org)}. Each one signs you in with your suite account.</p>
+<h2>Your apps</h2>${yours.length ? `<div class="ac-apps" data-section="yours">${yours.map(tile).join('')}</div>` : `<p class="muted">You hold no role in ${escape(org)} yet: ask an administrator of ${escape(org)} for one.</p>`}
+${more.length ? `<h2>More in the suite</h2><p class="muted">Turned on in ${escape(org)}; an administrator gives roles in them.</p><div class="ac-apps" data-section="more">${more.map(tile).join('')}</div>\n` : ''}`;
 }
 
 /**
@@ -594,7 +636,8 @@ ${fields.join('\n')}<button type="submit" class="dis-btn--primary">Save</button>
 /** What the invited person sees after joining. */
 export function joinedPage(org: string, roles: string[]): string {
   return solo(`Joined ${org}`, `<h1>You joined ${escape(org)}</h1><p>Your roles: ${roles.map((r) => `<span class="role">${escape(r)}</span>`).join('') || '<span class="muted">none new</span>'}.</p>
-<p class="muted">Open the suite's applications as usual; they see the new roles at your next sign-in.</p>`);
+<p class="muted">Open the suite's applications as usual; they see the new roles at your next sign-in.</p>
+<p><a class="dis-btn dis-btn--primary" href="/admin">Open your start page</a></p>`);
 }
 
 export function logBody(events: AdminEvent[]): string {

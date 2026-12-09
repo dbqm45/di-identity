@@ -75,10 +75,15 @@ w produktach (dodanie po e-mailu osoby, która raz się zalogowała; usunięcie;
 organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikacje suity (AC2, niżej), połączone narzędzia
 (Connections, niżej) i dziennik zmian
 (`admin_events`, kto i co zmienił).
-Logowanie przez suitę klientem `di-admin` (kod z PKCE); wchodzi osoba z rolą `di-admin:admin` i widzi tylko
-organizacje ze swojego tokenu; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
+Logowanie przez suitę klientem `di-admin` (kod z PKCE). Każda osoba z organizacji trafia na stronę startową suity
+`/admin/o/<organizacja>` („Your apps”: aplikacje włączone w organizacji, w których ma rolę, z linkiem z
+`APP_URL_<CLIENT_ID>`; „More in the suite”: reszta, bez dostępu). Strony konsoli i każda zmiana wymagają
+`di-admin:admin` w danej organizacji (bez tej roli: 403 z linkiem do strony startowej); widać tylko organizacje ze
+swojego tokenu; agent nie dostaje sesji; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
 Sesje w Postgresie (`admin_sessions`, tylko skrót ciasteczka, 12 h); każda zmiana wymaga tokenu formularza i nagłówka
-Origin z tej konsoli. Strony bez JavaScriptu.
+Origin z tej konsoli. Działanie usuwające najpierw pyta na osobnej stronie (GET pod ten sam adres). Strony bez
+JavaScriptu, w wyglądzie suity: tokeny przypięte z `dbqm45/di-contract` `design/` (`tools/design-pin.json`,
+`npm run design:sync`/`design:check`), Inter i jeden arkusz z `/admin/assets/` ([plan](docs/plan-admin-console-wyglad.md)).
 
 Zmiany robi konto usługowe `di-identity`. Najmniejszy zestaw ról, który przechodzi test na Keycloak 26.4.7
 (2026-11-25): `view-users`, `query-users`, `manage-users`, `view-clients`, `manage-clients` i **`manage-realm`** —
@@ -116,8 +121,8 @@ tym samym dostępem co pozostałe strony konsoli. Jedna karta na klienta produkt
 
 Adres linku pochodzi tylko z konfiguracji: `APP_URL_<CLIENT_ID>` (np. `APP_URL_DI_RELEASE`, nazwy jak przy
 `REDIRECT_…`) plus stała ścieżka ustawień danej aplikacji. Linkiem zostaje tylko adres https, a http tylko na
-localhost. Inny adres albo jego brak daje napis „Address not configured”. DI Decision nie ma linku, bo konsola pdi
-działa tylko lokalnie (DA4). DI Channels też nie, bo ustawia się go w Slacku. Konsola nie trzyma sekretów ani stanu
+localhost. Inny adres albo jego brak daje napis „Address not configured”. DI Decision nie ma linku, bo jego `APP_URL_DI_DECISION` to
+odbiornik zdarzeń, a konsola ma osobny adres (`DECIDE_DOMAIN`). DI Channels też nie, bo ustawia się go w Slacku. Konsola nie trzyma sekretów ani stanu
 połączeń innych aplikacji: sekrety podpisu, tokeny i stan połączeń zostają w każdej aplikacji, a strona do nich
 odsyła. Oglądanie tej strony nie trafia do dziennika zmian.
 

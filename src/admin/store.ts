@@ -7,7 +7,10 @@ import type pg from 'pg';
 export interface AdminSession {
   sub: string;
   name: string;
+  /** The organizations this person administers (di-admin:admin): every console page and change checks this list. */
   organizations: string[];
+  /** Every organization the person is a member of, for the suite's start page (docs/plan-admin-console-wyglad.md, decision 6). */
+  memberOf: string[];
   /** Hidden in every form; a change without it is refused. */
   csrf: string;
   expiresAt: Date;
@@ -75,17 +78,17 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
     async saveSession(idHash, s) {
       await pool.query('DELETE FROM admin_sessions WHERE expires_at < now()');
       await pool.query(
-        'INSERT INTO admin_sessions (id_hash, sub, name, organizations, csrf, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
-        [idHash, s.sub, s.name, s.organizations, s.csrf, s.expiresAt],
+        'INSERT INTO admin_sessions (id_hash, sub, name, organizations, member_of, csrf, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [idHash, s.sub, s.name, s.organizations, s.memberOf, s.csrf, s.expiresAt],
       );
     },
     async session(idHash) {
-      const { rows } = await pool.query<{ sub: string; name: string; organizations: string[]; csrf: string; expires_at: Date }>(
-        'SELECT sub, name, organizations, csrf, expires_at FROM admin_sessions WHERE id_hash = $1 AND expires_at > now()',
+      const { rows } = await pool.query<{ sub: string; name: string; organizations: string[]; member_of: string[]; csrf: string; expires_at: Date }>(
+        'SELECT sub, name, organizations, member_of, csrf, expires_at FROM admin_sessions WHERE id_hash = $1 AND expires_at > now()',
         [idHash],
       );
       const r = rows[0];
-      return r ? { sub: r.sub, name: r.name, organizations: r.organizations, csrf: r.csrf, expiresAt: r.expires_at } : null;
+      return r ? { sub: r.sub, name: r.name, organizations: r.organizations, memberOf: r.member_of, csrf: r.csrf, expiresAt: r.expires_at } : null;
     },
     async endSession(idHash) {
       await pool.query('DELETE FROM admin_sessions WHERE id_hash = $1', [idHash]);

@@ -22,7 +22,7 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
     assert.deepEqual(rows, [{ type: 'gate.decided', payload: { change: 'CHG-1' } }]);
     // The admin console's store (docs/plan-admin-console.md): sessions by hash, expired ones gone, the log per organization.
     const admin = postgresAdminStore(pool);
-    const session = { sub: 's-1', name: 'Adm', organizations: ['acme'], csrf: 'c', expiresAt: new Date(Date.now() + 60_000) };
+    const session = { sub: 's-1', name: 'Adm', organizations: ['acme'], memberOf: ['acme', 'globex'], csrf: 'c', expiresAt: new Date(Date.now() + 60_000) };
     await admin.saveSession('h-1', session);
     await admin.saveSession('h-old', { ...session, expiresAt: new Date(Date.now() - 1000) });
     assert.deepEqual(await admin.session('h-1'), session);
