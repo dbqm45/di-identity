@@ -14,7 +14,7 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
   try {
     await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, schema_migrations');
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql']);
+    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql']);
     const store = postgresEventStore(pool);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), true);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), false);
