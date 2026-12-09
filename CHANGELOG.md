@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.37] - 2026-12-09
+
+### Added
+
+- **admin:** fold the sidebar under a Menu button on phones (#49)
+
 ## [0.1.36] - 2026-12-09
 
 ### Fixed
