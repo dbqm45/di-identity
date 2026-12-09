@@ -108,6 +108,10 @@ function connectedSection(org: string, tools: ConnectedTool[]): string {
   return `<div class="dis-sidebar__rule"></div><nav class="dis-sidebar__group" aria-label="Connected" data-section="connected"><div class="dis-sidebar__label">Connected</div>${rows.join('')}</nav>`;
 }
 
+/** Each table in its own box that scrolls sideways on a phone (console.css), so the page itself never does;
+ * focusable, so a keyboard scrolls it too. */
+const scrollTables = (body: string) => body.replaceAll('<table>', '<div class="ac-scroll" tabindex="0"><table>').replaceAll('</table>', '</table></div>');
+
 export function page(ctx: PageContext, body: string): string {
   const org = escape(ctx.org);
   const link = ([section, label]: [PageContext['section'], string]) =>
@@ -142,7 +146,7 @@ ${isAdmin && ctx.connected?.length ? connectedSection(org, ctx.connected) : ''}
 <main class="ac-main"><div class="ac-card">
 <header class="dis-topbar"><nav class="dis-crumbs" aria-label="Breadcrumb">${product}<span class="dis-crumbs__sep">/</span>${org}<span class="dis-crumbs__sep">/</span><span class="dis-crumbs__here" aria-current="page">${here}</span></nav>
 <div class="dis-topbar__right">${appSwitcher(ctx.apps ?? [])}</div></header>
-<div class="ac-content">${body}</div></div></main></div></body></html>`;
+<div class="ac-content">${scrollTables(body)}</div></div></main></div></body></html>`;
 }
 
 /** An application on the start page: the person's roles in it (empty = no access) and its address, if any. */
@@ -217,7 +221,7 @@ export function peopleBody(org: string, people: Person[], products: Record<strin
       `<span class="role">${escape(r)} <a class="ac-role-x" href="${base}/${escape(p.id)}/revoke?role=${escape(encodeURIComponent(r))}" title="Take this role away" aria-label="Take ${escape(r)} away">×</a></span>`).join('');
     const legacy = p.legacyRoles.filter((r) => !p.roles.includes(r)).map((r) =>
       `<span class="role" title="Granted realm-wide before roles per organization: it gives nothing here; move it with identity roles migrate apply">${escape(r)} <span class="muted">(suite-wide, not in effect)</span></span>`).join('');
-    const grant = `<form class="inline" method="post" action="${base}/${escape(p.id)}/grant">${csrfField(csrf)}<select name="role">${
+    const grant = `<form class="inline" method="post" action="${base}/${escape(p.id)}/grant">${csrfField(csrf)}<select name="role" aria-label="Role to grant to ${escape(p.name)}">${
       options.filter((o) => !p.roles.includes(o)).map((o) => `<option>${escape(o)}</option>`).join('')}</select> <button type="submit">Grant</button></form>`;
     const remove = dangerLink(`${base}/${escape(p.id)}/remove`, `Remove from ${escape(org)}`);
     return `<tr><td>${escape(p.name)}<br><span class="muted">${escape(p.email)}</span></td><td>${roles + legacy || '<span class="muted">no role</span>'}<br>${grant}</td><td>${remove}</td></tr>`;
@@ -632,12 +636,12 @@ export function channelsBody(org: string, view: ChannelsView): string {
   if (!canEdit) return `${head}<p class="muted">Only a person with the admin role of DI Channels (di-channels:admin) in ${escape(org)} changes them here.</p>${history}`;
   if (state.managed.length === 4) return `${head}<p class="muted">Every rule is set in DI Channels' environment.</p>${history}`;
 
-  const hours = (name: string, current: number) =>
-    `<select name="${name}">${Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === current ? ' selected' : ''}>${hh(h)}</option>`).join('')}</select>`;
+  const hours = (name: string, current: number, label: string) =>
+    `<select name="${name}" aria-label="${label}">${Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === current ? ' selected' : ''}>${hh(h)}</option>`).join('')}</select>`;
   const check = (name: string, on: boolean, label: string) => `<label><input type="checkbox" name="${name}" value="yes"${on ? ' checked' : ''}> ${label}</label>`;
   const fields: string[] = [];
   if (!managed('quiet_hours') && q) {
-    fields.push(`<fieldset><legend>Quiet hours</legend><p>From ${hours('quiet_from', q.from)} until ${hours('quiet_until', q.until)} <span class="muted">(the same hour: no quiet on working days)</span></p>
+    fields.push(`<fieldset><legend>Quiet hours</legend><p>From ${hours('quiet_from', q.from, 'Quiet from')} until ${hours('quiet_until', q.until, 'Quiet until')} <span class="muted">(the same hour: no quiet on working days)</span></p>
 <p>${check('weekends', q.weekends, 'Saturday and Sunday are quiet')}</p>
 <p><label>Time zone<br><input type="text" name="time_zone" required maxlength="64" value="${escape(q.time_zone)}" list="time-zones"></label>
 <datalist id="time-zones">${view.timeZones.map((z) => `<option value="${escape(z)}">`).join('')}</datalist></p>
@@ -647,7 +651,7 @@ export function channelsBody(org: string, view: ChannelsView): string {
     const current = s.approver ?? null;
     const people = current && !candidates.some((c) => c.id === current.id) ? [...candidates, { ...current, name: `${current.name} (no DI Decision role)` }] : candidates;
     const options = [['none', 'nobody'], ...people.map((p) => [p.id, p.name])] as [string, string][];
-    fields.push(`<fieldset><legend>Fallback approver</legend><p><select name="approver">${options.map(([v, l]) => `<option value="${escape(v)}"${v === (current?.id ?? 'none') ? ' selected' : ''}>${escape(l)}</option>`).join('')}</select></p>
+    fields.push(`<fieldset><legend>Fallback approver</legend><p><select name="approver" aria-label="Fallback approver">${options.map(([v, l]) => `<option value="${escape(v)}"${v === (current?.id ?? 'none') ? ' selected' : ''}>${escape(l)}</option>`).join('')}</select></p>
 <p class="muted">Gets "waiting for you" when DI Decision names nobody for an item, and the approver's daily digest. Choices are the people of ${escape(org)} with the editor or admin role of DI Decision; they are found in Slack by their e-mail in the suite.</p></fieldset>`);
   }
   if (!managed('watch')) {

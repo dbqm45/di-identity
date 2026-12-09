@@ -1,0 +1,13 @@
+{
+  "name": "di-identity-browser-test",
+  "private": true,
+  "description": "The Admin Console's pages in Chromium: WCAG 2.2 AA (axe-core), no horizontal scrolling, no console error, screenshots (docs/plan-admin-console-wyglad.md, step 5). Test-only; never part of the image.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test pages.test.ts"
+  },
+  "dependencies": {
+    "axe-core": "4.14.1",
+    "playwright": "1.63.0"
+  }
+}
