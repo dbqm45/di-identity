@@ -92,7 +92,3 @@ a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }
    logo gets a small initials tile. */
 .ac-conn .dis-pill { height: 22px; padding: 0 8px 0 6px; font-size: var(--text-meta-size); }
 .ac-tile-18 { width: 18px; height: 18px; border-radius: var(--radius-sm); font-size: var(--text-meta-size); }
-
-/* Until the pin holds the fix of dbqm45/di-contract#86: the pinned sheet shows the Menu button on a wide screen too,
-   where the menu is always open. Remove this rule when tools/design-pin.json moves past that fix. */
-@media (min-width: 1024px) { label.dis-menu-button { display: none; } }

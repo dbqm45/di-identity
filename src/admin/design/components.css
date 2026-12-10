@@ -70,7 +70,8 @@ summary.dis-ws:hover { background: var(--nav-active); }
 /* The menu folds on a phone without script: <input type="checkbox" class="dis-menu-toggle"> before
    .dis-sidebar__app, a <label class="dis-iconbtn dis-menu-button"> inside it, and the rest of the sidebar in .dis-menu. */
 .dis-menu { display: contents; }
-.dis-menu-toggle, .dis-menu-button { display: none; }
+/* Two classes, so that the later .dis-iconbtn (display: flex) does not show the button on a wide screen. */
+.dis-menu-toggle, .dis-iconbtn.dis-menu-button { display: none; }
 /* A table wider than a phone scrolls inside its own box (give it tabindex="0" so it scrolls from the keyboard). */
 .dis-scroll { min-width: 0; }
 
