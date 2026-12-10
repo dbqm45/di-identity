@@ -5,11 +5,12 @@ import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
 import type { ChannelsState, Field as ChannelsField } from './channels-settings.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
-import { STYLESHEET, logoOf } from './assets.ts';
+import { ICON_SHAPES, STYLESHEET, logoOf, markOf } from './assets.ts';
 
 /**
  * Pages of the admin console: plain HTML from the server in the suite's design (one stylesheet, docs/plan-admin-console-wyglad.md), no script (the CSP allows none), forms posting back with the
- * session's form token. Every value from Keycloak or the log is escaped.
+ * session's form token. Every value from Keycloak or the log is escaped. The shell, the states and the tiles use the
+ * suite's shared dis-* classes (the pinned components.css); ac-* and the pages' plain markup are this console's own.
  */
 export const escape = (value: unknown): string =>
   String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -26,8 +27,11 @@ interface PageContext {
 
 const csrfField = (csrf: string) => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
 
-/** Icons drawn inline (no image requests): 24×24 strokes in the current colour. */
-const svg = (paths: string, size = 18) =>
+/**
+ * Icons drawn inline (no image requests): 24×24 strokes in the current colour. The root is the one of the suite's
+ * shared icons (design/icons/ in dbqm45/di-contract) with a size, hidden from a screen reader: a word stands beside it.
+ */
+const svg = (paths: string, size = 20) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const ICONS = {
   home: '<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-6h4v6"/>',
@@ -40,14 +44,8 @@ const ICONS = {
   'operating-model': '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/>',
   channels: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/>',
   log: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
-  chevron: '<path d="m8 10 4 4 4-4"/>',
-  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-  grid: '<circle cx="5" cy="5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="19" cy="5" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="5" cy="19" r="1.6"/><circle cx="12" cy="19" r="1.6"/><circle cx="19" cy="19" r="1.6"/>',
-  ok: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
-  waiting: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
-  problem: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.5h.01"/>',
-  neutral: '<path d="M6 12h12"/>',
-  progress: '<path d="M21 12a9 9 0 1 1-3-6.7"/>',
+  // The icons every application of the suite shares come from the pinned design (the states, menu, chevron, grid).
+  ...ICON_SHAPES,
 } as const;
 
 export type PillKind = 'ok' | 'progress' | 'waiting' | 'problem' | 'neutral';
@@ -60,6 +58,16 @@ export const pill = (kind: PillKind, label: string, attrs = '') =>
 export const initials = (name: string) =>
   name.replace(/^DI\s+/, '').split(/[\s_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
 
+/**
+ * The tile of an application: its mark from the suite's design (design/marks/<client id>.svg), or its initials when
+ * the design has no mark for it. `size` is a class of dis-mark-tile ('' is 38 px, `--lg` 48 px). The name stands
+ * beside the tile, so the image has no text of its own.
+ */
+const appTile = (clientId: string, name: string, size: '' | ' dis-mark-tile--lg' = '') => {
+  const mark = markOf(clientId);
+  return `<span class="dis-mark-tile${size}" aria-hidden="true"${mark ? ` data-mark="${escape(clientId)}"><img src="${mark}" alt="">` : `>${escape(initials(name))}`}</span>`;
+};
+
 const NAV: { group: string; items: [PageContext['section'], string][] }[] = [
   { group: 'Organization', items: [['people', 'People'], ['invitations', 'Invitations'], ['sign-in', 'Sign-in'], ['agents', 'Agents']] },
   { group: 'Suite', items: [['apps', 'Applications'], ['connections', 'Connections'], ['operating-model', 'Operating model'], ['channels', 'Channels']] },
@@ -71,13 +79,13 @@ const head = (title: string) => `<!doctype html><html lang="en"><head><meta char
 
 function appSwitcher(apps: NonNullable<PageContext['apps']>): string {
   const tiles = [{ clientId: 'di-admin', name: 'Admin Console', url: '/admin' }, ...apps.filter((a) => a.clientId !== 'di-admin')].map((a) => {
-    const glyph = `<span class="dis-swtile__glyph" aria-hidden="true">${escape(initials(a.name))}</span><span class="dis-swtile__label">${escape(a.name)}</span>`;
+    const glyph = `${appTile(a.clientId, a.name, ' dis-mark-tile--lg')}<span class="dis-swtile__label">${escape(a.name)}</span>`;
     if (a.clientId === 'di-admin') return `<span class="dis-swtile is-current" aria-current="page">${glyph}</span>`;
     return a.url
       ? `<a class="dis-swtile" href="${escape(a.url)}" rel="noopener noreferrer">${glyph}</a>`
       : `<span class="dis-swtile is-locked">${glyph}<span class="dis-swtile__note">no page here</span></span>`;
   });
-  return `<details class="ac-switcher"><summary class="dis-iconbtn" aria-label="DI Suite applications" title="DI Suite applications">${svg(ICONS.grid)}</summary>
+  return `<details class="dis-menu-pop"><summary class="dis-iconbtn" aria-label="DI Suite applications" title="DI Suite applications">${svg(ICONS.grid)}</summary>
 <div class="dis-switcher"><div class="dis-switcher__head"><span class="dis-switcher__title">DI Suite</span></div>
 <div class="dis-switcher__card"><div class="dis-switcher__label">Applications</div><div class="dis-switcher__grid">${tiles.join('')}</div></div>
 <div class="dis-switcher__foot">An address shows once its APP_URL_… is configured.</div></div></details>`;
@@ -98,20 +106,20 @@ const CONNECTED_STATE: Record<ConnectedTool['state'], { kind: PillKind; label: s
 function connectedSection(org: string, tools: ConnectedTool[]): string {
   const rows = tools.map((t) => {
     const logo = logoOf(t.id);
-    const mark = logo ? `<img class="ac-conn__logo" src="${logo}" alt="" width="18" height="18">` : `<span class="dis-mark-tile ac-conn__logo ac-tile-18" aria-hidden="true">${escape(initials(t.name))}</span>`;
+    const mark = logo ? `<img class="dis-snav__logo" src="${logo}" alt="" width="18" height="18">` : `<span class="dis-mark-tile dis-snav__logo ac-tile-18" aria-hidden="true">${escape(initials(t.name))}</span>`;
     const { kind, label } = CONNECTED_STATE[t.state];
     // "Connect" is what to do, not a state: plain text on a dimmed row; every state is a pill.
     const state = t.state === 'not_connected'
-      ? `<span class="ac-conn__state" data-state="${t.state}">${escape(label)}</span>`
+      ? `<span class="dis-snav__state" data-state="${t.state}">${escape(label)}</span>`
       : pill(kind, label, ` data-state="${t.state}"`);
-    return `<a class="dis-snav ac-conn${t.state === 'not_connected' ? ' is-off' : ''}" data-connected="${escape(t.id)}" href="/admin/o/${org}/connections#tool-${escape(t.id)}">${mark}<span class="dis-snav__label">${escape(t.name)}</span>${state}</a>`;
+    return `<a class="dis-snav dis-snav--tool ac-conn${t.state === 'not_connected' ? ' is-off' : ''}" data-connected="${escape(t.id)}" href="/admin/o/${org}/connections#tool-${escape(t.id)}">${mark}<span class="dis-snav__label">${escape(t.name)}</span>${state}</a>`;
   });
   return `<div class="dis-sidebar__rule"></div><nav class="dis-sidebar__group" aria-label="Connected" data-section="connected"><div class="dis-sidebar__label">Connected</div>${rows.join('')}</nav>`;
 }
 
-/** Each table in its own box that scrolls sideways on a phone (console.css), so the page itself never does;
+/** Each table in its own box that scrolls sideways on a phone (dis-scroll), so the page itself never does;
  * focusable, so a keyboard scrolls it too. */
-const scrollTables = (body: string) => body.replaceAll('<table>', '<div class="ac-scroll" tabindex="0"><table>').replaceAll('</table>', '</table></div>');
+const scrollTables = (body: string) => body.replaceAll('<table>', '<div class="dis-scroll" tabindex="0"><table>').replaceAll('</table>', '</table></div>');
 
 export function page(ctx: PageContext, body: string): string {
   const org = escape(ctx.org);
@@ -124,34 +132,34 @@ export function page(ctx: PageContext, body: string): string {
     ...(isAdmin ? NAV.map(({ group, items }) =>
       `<nav class="dis-sidebar__group" aria-label="${group || 'Log'}">${group ? `<div class="dis-sidebar__label">${group}</div>` : ''}${items.map(link).join('')}</nav>`) : []),
   ].join('<div class="dis-sidebar__rule"></div>');
-  const wsInner = `<span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(ctx.org))}</span><span class="dis-ws__text"><span class="dis-ws__name">${org}</span><span class="dis-ws__org">Organization</span></span>`;
+  const wsInner = `<span class="dis-mark-tile dis-mark-tile--sm" aria-hidden="true">${escape(initials(ctx.org))}</span><span class="dis-ws__text"><span class="dis-ws__name">${org}</span><span class="dis-ws__org">Organization</span></span>`;
   const others = [...new Set([...(ctx.session.memberOf ?? []), ...ctx.session.organizations])].filter((o) => o !== ctx.org);
   // Another organization opens on the same console page where this person administers it, else on its start page.
   const there = (o: string) => (ctx.section !== 'home' && ctx.session.organizations.includes(o) ? `/${ctx.section}` : '');
   const ws = others.length
-    ? `<details class="ac-ws"><summary class="dis-ws">${wsInner}${svg(ICONS.chevron, 16)}</summary><div class="ac-ws__menu dis-pop"><div class="dis-pop__card">${
-      others.map((o) => `<a class="dis-snav" href="/admin/o/${escape(o)}${there(o)}"><span class="dis-mark-tile ac-tile-30" aria-hidden="true">${escape(initials(o))}</span><span class="dis-snav__label">${escape(o)}</span></a>`).join('')}</div></div></details>`
+    ? `<details class="dis-menu-pop"><summary class="dis-ws">${wsInner}${svg(ICONS.chevron, 16)}</summary><div class="dis-pop"><div class="dis-pop__card">${
+      others.map((o) => `<a class="dis-snav" href="/admin/o/${escape(o)}${there(o)}"><span class="dis-mark-tile dis-mark-tile--sm" aria-hidden="true">${escape(initials(o))}</span><span class="dis-snav__label">${escape(o)}</span></a>`).join('')}</div></div></details>`
     : `<div class="dis-ws">${wsInner}</div>`;
   const here = ctx.section === 'home' ? 'Home' : (NAV.flatMap((g) => g.items).find(([s]) => s === ctx.section)?.[1] ?? '');
   const product = ctx.section === 'home' ? 'DI Suite' : 'Admin Console';
-  // On a phone the menu folds under a Menu button: a checkbox and its label, no script (console.css).
-  return `${head(`${here} · ${ctx.org} · ${product}`)}<body><div class="ac-shell">
+  // On a phone the menu folds under a Menu button: a checkbox and its label, no script (dis-menu in components.css).
+  return `${head(`${here} · ${ctx.org} · ${product}`)}<body class="dis-app"><div class="dis-shell">
 <aside class="dis-sidebar">
-<input type="checkbox" id="ac-menu" class="ac-menu-toggle">
-<div class="dis-sidebar__app"><span class="dis-mark-tile ac-tile-38" aria-hidden="true"><span class="ac-suite-d">D</span><span class="ac-suite-i">I</span></span><span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">${product}</span><span class="dis-sidebar__app-code">${ctx.section === 'home' ? 'Start' : 'DI Suite'}</span></span><label for="ac-menu" class="dis-iconbtn ac-menu-button" title="Menu">${svg(ICONS.menu)}<span class="ac-visually-hidden">Menu</span></label></div>
-<div class="ac-menu">
+<input type="checkbox" id="ac-menu" class="dis-menu-toggle">
+<div class="dis-sidebar__app">${appTile(ctx.section === 'home' ? 'suite' : 'di-admin', product)}<span class="dis-sidebar__app-text"><span class="dis-sidebar__app-name">${product}</span><span class="dis-sidebar__app-code">${ctx.section === 'home' ? 'Start' : 'DI Suite'}</span></span><label for="ac-menu" class="dis-iconbtn dis-menu-button" title="Menu">${svg(ICONS.menu)}<span class="dis-sr">Menu</span></label></div>
+<div class="dis-menu">
 ${ws}
 ${groups}
 ${isAdmin && ctx.connected?.length ? connectedSection(org, ctx.connected) : ''}
-<div class="ac-sidebar__spacer"></div>
+<div class="dis-sidebar__spacer"></div>
 <div class="dis-sidebar__user"><span class="dis-avatar dis-avatar--me" aria-hidden="true">${escape(initials(ctx.session.name))}</span><span class="dis-sidebar__user-text"><span class="dis-sidebar__user-name">${escape(ctx.session.name)}</span><span class="dis-sidebar__user-role">${isAdmin ? 'Admin' : 'Member'}</span></span>
 <form class="inline" method="post" action="/admin/logout">${csrfField(ctx.session.csrf)}<button type="submit" class="dis-btn--ghost">Sign out</button></form></div>
 </div>
 </aside>
-<main class="ac-main"><div class="ac-card">
+<main class="dis-main"><div class="dis-page">
 <header class="dis-topbar"><nav class="dis-crumbs" aria-label="Breadcrumb">${product}<span class="dis-crumbs__sep">/</span>${org}<span class="dis-crumbs__sep">/</span><span class="dis-crumbs__here" aria-current="page">${here}</span></nav>
 <div class="dis-topbar__right">${appSwitcher(ctx.apps ?? [])}</div></header>
-<div class="ac-content">${scrollTables(body)}</div></div></main></div></body></html>`;
+<div class="dis-content ac-content">${scrollTables(body)}</div></div></main></div></body></html>`;
 }
 
 /** An application on the start page: the person's roles in it (empty = no access) and its address, if any. */
@@ -169,7 +177,7 @@ export interface HomeApp {
  */
 export function homeBody(org: string, name: string, apps: HomeApp[]): string {
   const tile = (a: HomeApp) => {
-    const inner = `<span class="dis-swtile__glyph" aria-hidden="true">${escape(initials(a.name))}</span><span class="ac-app__text"><span class="ac-app__name">${escape(a.name)}</span>${
+    const inner = `${appTile(a.clientId, a.name, ' dis-mark-tile--lg')}<span class="ac-app__text"><span class="ac-app__name">${escape(a.name)}</span>${
       a.description ? `<span class="ac-app__desc">${escape(a.description)}</span>` : ''}${
       a.roles.length ? `<span class="ac-app__roles">${a.roles.map((r) => `<span class="dis-tag">${escape(r)}</span>`).join('')}</span>` : '<span class="ac-app__note">No access</span>'}${
       a.roles.length && !a.url ? '<span class="ac-app__note">No page to open here</span>' : ''}</span>`;
@@ -215,7 +223,7 @@ const dangerLink = (href: string, label: string, extra = '') => `<a class="dis-b
 
 /** A page outside the console's shell (a refusal, the invitation's end): one card in the middle. */
 function solo(title: string, inner: string): string {
-  return `${head(title)}<body><main class="ac-solo"><div class="dis-pop"><div class="ac-solo__card">${inner}</div></div></main></body></html>`;
+  return `${head(title)}<body class="dis-app"><main class="dis-solo ac-solo"><div class="dis-pop"><div class="dis-card dis-card--pad-lg">${inner}</div></div></main></body></html>`;
 }
 
 export function peopleBody(org: string, people: Person[], products: Record<string, string[]>, csrf: string): string {

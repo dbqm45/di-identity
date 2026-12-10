@@ -1,26 +1,52 @@
 /**
- * src/admin/design/ is a pinned copy of the suite's design tokens (dbqm45/di-contract design/, generated there from
- * tokens.json), never edited here. design/ has no version of its own, so the pin names a commit of di-contract's main
- * (docs/plan-admin-console-wyglad.md, decision 1).
+ * src/admin/design/ is a pinned copy of the suite's look (dbqm45/di-contract design/): the tokens, the shared dis-*
+ * classes, the application marks, the shared icons and the Inter font files. Never edited here. design/ has no version
+ * of its own, so the pin names a commit of di-contract's main (docs/plan-admin-console-wyglad.md, decision 1; the
+ * redesign plan docs/plan-redesign-suity.md in dbqm45/pdi, step 2).
  *
  *   node tools/sync-design.ts sync  [--source DIR]   # copy FILES from design/ of the pinned commit
  *   node tools/sync-design.ts check [--source DIR]   # compare; exit 1 with the differences
  *
  * --source DIR: a local design/ directory instead of fetching the commit (tests, offline work). Updating: change
- * "commit" in tools/design-pin.json, run sync, run the tests, open a PR. Exit code: 0 consistent or written, 1 differs,
- * 2 bad pin or the commit could not be fetched. Node standard library and git only.
+ * "commit" in tools/design-pin.json, run sync, run the tests, open a PR. A file in src/admin/design/ that FILES does
+ * not name is a difference too, and sync removes it. Exit code: 0 consistent or written, 1 differs, 2 bad pin or the
+ * commit could not be fetched. Node standard library and git only.
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const PIN = join(ROOT, 'tools', 'design-pin.json');
 const TARGET = join(ROOT, 'src', 'admin', 'design');
+/** The applications and the suite have a mark each (the file name is the client id in the suite's identity service). */
+export const MARKS = [
+  'suite', 'suite-dark', 'di-admin', 'di-agent-factory', 'di-ai-registry', 'di-assistant', 'di-channels', 'di-decision',
+  'di-definition', 'di-knowledge', 'di-quality', 'di-release', 'di-release-control', 'di-team', 'sprintdeck',
+] as const;
+/** The icons of the shared classes: the states of a pill, then the shell's buttons and the AI label. */
+export const ICONS = ['ok', 'progress', 'waiting', 'problem', 'neutral', 'menu', 'chevron', 'grid', 'spark'] as const;
 /** What the console takes from design/. */
-export const FILES = ['tokens.css'];
+export const FILES = [
+  'tokens.css',
+  'components.css',
+  'fonts/inter-latin.woff2',
+  'fonts/inter-latin-ext.woff2',
+  'fonts/OFL.txt',
+  ...MARKS.map((m) => `marks/${m}.svg`),
+  ...ICONS.map((i) => `icons/${i}.svg`),
+];
+
+/** Every file under `dir`, as a path relative to it with forward slashes. */
+function filesIn(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return (readdirSync(dir, { recursive: true, withFileTypes: true }) as { name: string; parentPath: string; isFile(): boolean }[])
+    .filter((e) => e.isFile())
+    .map((e) => relative(dir, join(e.parentPath, e.name)).split(sep).join('/'))
+    .sort();
+}
 
 export function readDesignPin(path = PIN): { repo: string; commit: string } {
   const pin = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
@@ -31,13 +57,14 @@ export function readDesignPin(path = PIN): { repo: string; commit: string } {
 }
 
 export function designDifferences(source: string, target = TARGET): string[] {
-  return FILES.flatMap((f) => {
+  const listed = FILES.flatMap((f) => {
     const want = join(source, f);
     const have = join(target, f);
     if (!existsSync(want)) return [`not in design/: ${f}`];
     if (!existsSync(have)) return [`missing: src/admin/design/${f}`];
     return readFileSync(want).equals(readFileSync(have)) ? [] : [`differs: src/admin/design/${f}`];
   });
+  return [...listed, ...filesIn(target).filter((f) => !FILES.includes(f)).map((f) => `not pinned: src/admin/design/${f}`)];
 }
 
 function run(cmd: string, source: string, label: string): number {
@@ -47,8 +74,11 @@ function run(cmd: string, source: string, label: string): number {
     return 2;
   }
   if (cmd === 'sync') {
-    mkdirSync(TARGET, { recursive: true });
-    for (const f of FILES) copyFileSync(join(source, f), join(TARGET, f));
+    for (const f of filesIn(TARGET).filter((x) => !FILES.includes(x))) rmSync(join(TARGET, f));
+    for (const f of FILES) {
+      mkdirSync(dirname(join(TARGET, f)), { recursive: true });
+      copyFileSync(join(source, f), join(TARGET, f));
+    }
     console.log(`✓ src/admin/design/ written from ${label}`);
     return 0;
   }

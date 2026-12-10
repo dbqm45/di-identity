@@ -125,7 +125,7 @@ test('phone: the menu folds under the Menu button and opens with a click or the 
   const phone = await open('/admin/o/acme/people', admin, VIEWPORTS.phone);
   try {
     const people = phone.page.locator('.dis-sidebar a.dis-snav', { hasText: 'People' });
-    const button = phone.page.locator('label.ac-menu-button');
+    const button = phone.page.locator('label.dis-menu-button');
     assert.equal(await people.isVisible(), false, 'folded at first');
     assert.equal(await button.isVisible(), true);
     const height = (await phone.page.locator('.dis-sidebar').boundingBox())!.height;
@@ -151,7 +151,7 @@ test('phone: the menu folds under the Menu button and opens with a click or the 
   }
   const desk = await open('/admin/o/acme/people', admin, VIEWPORTS.desktop);
   try {
-    assert.equal(await desk.page.locator('label.ac-menu-button').isVisible(), false);
+    assert.equal(await desk.page.locator('label.dis-menu-button').isVisible(), false);
     assert.equal(await desk.page.locator('.dis-sidebar a.dis-snav', { hasText: 'People' }).isVisible(), true);
   } finally {
     await desk.page.context().close();

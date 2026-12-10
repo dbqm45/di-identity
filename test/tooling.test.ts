@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { bumpKind, changelogEntry, insertEntry, lintMessage, nextVersion, releaseNotes } from '../scripts/lib/conventional.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readPin } from '../tools/sync-contract.ts';
-import { FILES, designDifferences, readDesignPin } from '../tools/sync-design.ts';
+import { FILES, ICONS, MARKS, designDifferences, readDesignPin } from '../tools/sync-design.ts';
 
 test('Conventional Commits titles', () => {
   assert.deepEqual(lintMessage('feat(api): add the change list'), []);
@@ -50,9 +50,23 @@ test('the design pin names di-contract and a full commit; src/admin/design/ is c
   };
   assert.throws(write({ repo: 'dbqm45/di-contract', commit: 'main' }), /40-character/);
   assert.throws(write({ repo: 'dbqm45/di-contract', commit: pin.commit, version: '1' }), /exactly two keys/);
+  // The tokens, the shared classes, the font with its licence, every mark and every icon: nothing else.
+  assert.deepEqual(FILES.filter((f) => !f.includes('/')), ['tokens.css', 'components.css']);
+  assert.deepEqual(readdirSync('src/admin/design/fonts').sort(), ['OFL.txt', 'inter-latin-ext.woff2', 'inter-latin.woff2']);
+  assert.deepEqual(readdirSync('src/admin/design/marks').sort(), MARKS.map((m) => `${m}.svg`).sort());
+  assert.deepEqual(readdirSync('src/admin/design/icons').sort(), ICONS.map((i) => `${i}.svg`).sort());
   const source = mkdtempSync(join(tmpdir(), 'design-src-'));
-  for (const f of FILES) writeFileSync(join(source, f), readFileSync(join('src/admin/design', f)));
+  const target = mkdtempSync(join(tmpdir(), 'design-copy-'));
+  cpSync('src/admin/design', source, { recursive: true });
+  cpSync('src/admin/design', target, { recursive: true });
   assert.deepEqual(designDifferences(source), []);
+  assert.deepEqual(designDifferences(source, target), []);
   writeFileSync(join(source, 'tokens.css'), ':root{}');
   assert.deepEqual(designDifferences(source), ['differs: src/admin/design/tokens.css']);
+  rmSync(join(source, 'marks', 'di-release.svg'));
+  rmSync(join(target, 'icons', 'ok.svg'));
+  writeFileSync(join(target, 'extra.css'), '');
+  assert.deepEqual(designDifferences(source, target), [
+    'differs: src/admin/design/tokens.css', 'not in design/: marks/di-release.svg', 'missing: src/admin/design/icons/ok.svg', 'not pinned: src/admin/design/extra.css',
+  ]);
 });
