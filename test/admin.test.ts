@@ -1048,12 +1048,22 @@ test('DS-01: one stylesheet from the console itself, named by its content, with 
   assert.equal(css.statusCode, 200);
   assert.equal(css.headers['content-type'], 'text/css; charset=utf-8');
   assert.equal(css.headers['cache-control'], 'public, max-age=31536000, immutable');
-  assert.ok(css.body.startsWith(readFileSync('src/admin/design/tokens.css', 'utf8')), 'the pinned tokens come first');
-  assert.match(css.body, /@font-face \{ font-family: Inter;[^}]*src: url\(\/admin\/assets\/inter-latin\.woff2\)/);
-  const font = await app.inject({ url: '/admin/assets/inter-latin.woff2' });
-  assert.equal(font.statusCode, 200);
-  assert.equal(font.headers['content-type'], 'font/woff2');
-  for (const url of ['/admin/assets/console-000000000000.css', '/admin/assets/..%2Fpages.ts', '/admin/assets/tokens.css']) {
+  // The pinned copy of the suite's look comes first, as it is: the tokens, then the shared dis-* classes; the
+  // console's own sheet follows and repeats none of them.
+  const pinned = `${readFileSync('src/admin/design/tokens.css', 'utf8')}\n${readFileSync('src/admin/design/components.css', 'utf8')}\n`;
+  assert.ok(css.body.startsWith(pinned), 'tokens.css, then components.css');
+  const own = css.body.slice(pinned.length);
+  assert.equal(own, readFileSync('src/admin/assets/console.css', 'utf8'));
+  assert.doesNotMatch(own, /(^|[\n}]\s*)\.dis-/, 'no rule here starts with a shared class');
+  assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(/i, 'colours come from the tokens');
+  assert.match(own, /@font-face \{ font-family: Inter;[^}]*src: url\(\/admin\/assets\/inter-latin\.woff2\)/);
+  for (const name of ['inter-latin.woff2', 'inter-latin-ext.woff2']) {
+    const font = await app.inject({ url: `/admin/assets/${name}` });
+    assert.equal(font.statusCode, 200);
+    assert.equal(font.headers['content-type'], 'font/woff2');
+    assert.ok(font.rawPayload.equals(readFileSync(`src/admin/design/fonts/${name}`)), `${name} is the pinned file`);
+  }
+  for (const url of ['/admin/assets/console-000000000000.css', '/admin/assets/..%2Fpages.ts', '/admin/assets/tokens.css', '/admin/assets/components.css', '/admin/assets/mark-nothing.svg', '/admin/assets/OFL.txt']) {
     assert.equal((await app.inject({ url })).statusCode, 404, url);
   }
   const refused = await app.inject({ url: '/admin/join/no-such-token' });
@@ -1076,12 +1086,12 @@ test('DS-02: the shell: navigation in groups, the breadcrumb, the user, and the 
   assert.match(body, /<div class="dis-sidebar__label">Suite<\/div>/);
   assert.match(body, /<nav class="dis-crumbs" aria-label="Breadcrumb">Admin Console<span class="dis-crumbs__sep">\/<\/span>acme<span class="dis-crumbs__sep">\/<\/span><span class="dis-crumbs__here" aria-current="page">Agents<\/span><\/nav>/);
   assert.match(body, /<button type="submit" class="dis-btn--ghost">Sign out<\/button>/);
-  const switcher = /<details class="ac-switcher">([\s\S]*?)<\/details>/.exec(body)?.[1] ?? '';
+  const switcher = /<details class="dis-menu-pop"><summary class="dis-iconbtn"[^>]*>([\s\S]*?)<\/details>/.exec(body)?.[1] ?? '';
   assert.match(switcher, /<span class="dis-swtile is-current" aria-current="page">[^]*?Admin Console<\/span><\/span>/);
-  assert.match(switcher, /<a class="dis-swtile" href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer"><span class="dis-swtile__glyph" aria-hidden="true">R<\/span><span class="dis-swtile__label">DI Release<\/span><\/a>/);
+  assert.match(switcher, /<a class="dis-swtile" href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer"><span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="di-release"><img src="\/admin\/assets\/mark-di-release\.svg" alt=""><\/span><span class="dis-swtile__label">DI Release<\/span><\/a>/);
   // DI Decision's APP_URL_… is its event receiver, not a page; Sprintdeck's is not https.
-  assert.match(switcher, /<span class="dis-swtile is-locked">[^<]*<span class="dis-swtile__glyph" aria-hidden="true">D<\/span><span class="dis-swtile__label">DI Decision<\/span><span class="dis-swtile__note">no page here<\/span>/);
-  assert.match(switcher, /<span class="dis-swtile is-locked"><span class="dis-swtile__glyph" aria-hidden="true">S<\/span><span class="dis-swtile__label">Sprintdeck<\/span>/);
+  assert.match(switcher, /<span class="dis-swtile is-locked">[^<]*<span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="di-decision"><img src="\/admin\/assets\/mark-di-decision\.svg" alt=""><\/span><span class="dis-swtile__label">DI Decision<\/span><span class="dis-swtile__note">no page here<\/span>/);
+  assert.match(switcher, /<span class="dis-swtile is-locked"><span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="sprintdeck"><img src="\/admin\/assets\/mark-sprintdeck\.svg" alt=""><\/span><span class="dis-swtile__label">Sprintdeck<\/span>/);
   assert.doesNotMatch(switcher, /pdi\.example\.com/);
 });
 
@@ -1230,7 +1240,7 @@ test('HM-03: a member of no role yet is told whom to ask; the joined page leads 
 });
 
 const connectedOf = (body: string) => /<nav class="dis-sidebar__group" aria-label="Connected" data-section="connected">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-const connectedRow = (body: string, tool: string) => new RegExp(`<a class="dis-snav ac-conn[^"]*" data-connected="${tool}"[^>]*>[\\s\\S]*?</a>`).exec(connectedOf(body))?.[0] ?? '';
+const connectedRow = (body: string, tool: string) => new RegExp(`<a class="dis-snav dis-snav--tool ac-conn[^"]*" data-connected="${tool}"[^>]*>[\\s\\S]*?</a>`).exec(connectedOf(body))?.[0] ?? '';
 
 test('CN-01: one state per tool over its applications: attention before connected before not connected, else unknown; unused tools left out', () => {
   const tools: ToolView[] = suiteConnections({});
@@ -1258,11 +1268,11 @@ test('CN-02: an admin sees Connected in the sidebar on every page: logo, state p
     assert.deepEqual([...connectedOf(body).matchAll(/data-connected="([^"]+)"/g)].map((m) => m[1]), ['github', 'jira', 'confluence', 'figma', 'openapi', 'slack'], url);
   }
   const body = plain((await app.inject({ url: '/admin/o/acme/people', headers: { cookie: session } })).body);
-  assert.match(connectedRow(body, 'github'), /^<a class="dis-snav ac-conn" data-connected="github" href="\/admin\/o\/acme\/connections#tool-github"><img class="ac-conn__logo" src="\/admin\/assets\/logo-github\.svg" alt="" width="18" height="18"><span class="dis-snav__label">GitHub<\/span><span class="dis-pill dis-pill--ok" data-state="connected"><span>Connected<\/span><\/span><\/a>$/);
+  assert.match(connectedRow(body, 'github'), /^<a class="dis-snav dis-snav--tool ac-conn" data-connected="github" href="\/admin\/o\/acme\/connections#tool-github"><img class="dis-snav__logo" src="\/admin\/assets\/logo-github\.svg" alt="" width="18" height="18"><span class="dis-snav__label">GitHub<\/span><span class="dis-pill dis-pill--ok" data-state="connected"><span>Connected<\/span><\/span><\/a>$/);
   assert.match(connectedRow(body, 'jira'), /<span class="dis-pill dis-pill--problem" data-state="attention"><span>Attention<\/span>/);
-  assert.match(connectedRow(body, 'confluence'), /^<a class="dis-snav ac-conn is-off"[\s\S]*<span class="ac-conn__state" data-state="not_connected">Connect<\/span><\/a>$/);
+  assert.match(connectedRow(body, 'confluence'), /^<a class="dis-snav dis-snav--tool ac-conn is-off"[\s\S]*<span class="dis-snav__state" data-state="not_connected">Connect<\/span><\/a>$/);
   assert.match(connectedRow(body, 'figma'), /<span class="dis-pill dis-pill--neutral" data-state="unknown"><span>Unknown<\/span>/);
-  assert.match(connectedRow(body, 'slack'), /<span class="dis-mark-tile ac-conn__logo ac-tile-18" aria-hidden="true">S<\/span>/, 'no logo: the initials tile');
+  assert.match(connectedRow(body, 'slack'), /<span class="dis-mark-tile dis-snav__logo ac-tile-18" aria-hidden="true">S<\/span>/, 'no logo: the initials tile');
   assert.doesNotMatch(connectedOf(body), /Miro/, 'a tool no application uses is left out');
   const connections = (await app.inject({ url: '/admin/o/acme/connections', headers: { cookie: session } })).body;
   for (const id of ['github', 'jira', 'confluence', 'figma', 'openapi', 'slack', 'miro']) assert.match(connections, new RegExp(`<section class="app tool" id="tool-${id}"`));

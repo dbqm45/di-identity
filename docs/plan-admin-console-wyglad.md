@@ -83,6 +83,14 @@ Każdy krok to osobny PR w di-identity (wydanie przez workflow Release), potem w
 5. **Sprawdzenie w przeglądarce:** zrzuty każdej strony w Chromium (Playwright jako zależność tylko do testów) w
    osobnym zadaniu CI, sprawdzenie kontrastu WCAG 2.2 AA (axe-core) i braku przewijania strony w poziomie.
 
+6. **Wspólny arkusz z di-contract** (krok 2 planu `docs/plan-redesign-suity.md` w `dbqm45/pdi`): pin `design/`
+   obejmuje też `components.css` (wspólne klasy `dis-*`), `marks/`, `icons/` i `fonts/`. Powłoka, pigułki, kafle i
+   okna są ze wspólnego arkusza; `console.css` trzyma tylko `@font-face`, klasy `ac-*` stron konsoli i zwykły
+   znacznik formularzy i tabel. Kafle aplikacji pokazują znaki z `marks/` zamiast inicjałów (inicjały zostają, gdy
+   aplikacja nie ma znaku); ikony stanów i powłoki są z `icons/`; czcionka jest z `fonts/`, a własna kopia w
+   `src/admin/assets/fonts/` znika. Decyzje 2–4 wyżej (czcionka u siebie, jeden arkusz, znaki z di-contract)
+   zostają; zmienia się tylko to, skąd są pliki.
+
 Po kroku 1 w `dbqm45/pdi` `docs/plan-budowy-suity.md` §8.1a odnotować postęp; kolejne aplikacje (DI Decision, DI
 Release…) biorą tę samą powłokę z tego kroku jako wzór w HTML bez skryptu.
 
