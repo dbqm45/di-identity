@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.38] - 2026-12-10
+
+### Added
+
+- **admin:** take the shell, marks, icons and font from the design pin (#50)
+
 ## [0.1.37] - 2026-12-09
 
 ### Added
