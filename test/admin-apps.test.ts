@@ -35,8 +35,24 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.equal(byId['di-admin']!.settings.kind, 'self');
   assert.deepEqual(byId['di-decision']!.alsoVia.map((p) => p.clientId), ['di-decision-mcp', 'di-agent-factory-cli']);
   assert.deepEqual(byId['di-channels']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:people-reader']);
-  assert.deepEqual(byId['di-definition']!.reads.map((c) => `${c.target}:${c.role}`), ['di-decision:decisions-reader']);
+  assert.deepEqual(byId['di-definition']!.reads.map((c) => `${c.target}:${c.role}`), ['di-decision:decisions-reader', 'di-identity:applications-reader']);
+  for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control']) {
+    assert.ok(byId[app]!.reads.some((c) => c.target === 'di-identity' && c.role === 'applications-reader'), `${app} may read the applications list`);
+  }
+  assert.ok(!byId['di-channels']!.reads.some((c) => c.role === 'applications-reader'), 'DI Channels has no page, so no switcher');
   assert.deepEqual(byId['di-decision']!.roles, ['viewer', 'editor', 'admin'], 'a service-only role is never offered to people');
+});
+
+test('a page address: PAGE_URL_… first, else APP_URL_… where that is a page; DI Decision\'s receiver never', () => {
+  const url = (env: NodeJS.ProcessEnv) => Object.fromEntries(suiteApplications(loadSuite(), env).map((a) => [a.clientId, a.url]));
+  const plain = url({ APP_URL_DI_DECISION: 'https://pdi.example.com', APP_URL_DI_CHANNELS: 'https://channels.example.com', APP_URL_DI_RELEASE: 'https://release.example.com/' });
+  assert.equal(plain['di-decision'], null);
+  assert.equal(plain['di-channels'], null);
+  assert.equal(plain['di-release'], 'https://release.example.com/');
+  assert.equal(plain['di-admin'], '/admin');
+  const pages = url({ APP_URL_DI_DECISION: 'https://pdi.example.com', PAGE_URL_DI_DECISION: 'https://decide.example.com', PAGE_URL_DI_RELEASE: 'javascript:alert(1)', APP_URL_DI_RELEASE: 'https://release.example.com' });
+  assert.equal(pages['di-decision'], 'https://decide.example.com/');
+  assert.equal(pages['di-release'], 'https://release.example.com/', 'a PAGE_URL_… that is not https is ignored');
 });
 
 test('a connection between two products shows on both', () => {

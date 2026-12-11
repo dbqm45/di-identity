@@ -83,11 +83,22 @@ export function settingsOf(clientId: string, env: NodeJS.ProcessEnv): SettingsLi
   return base ? { kind: 'link', url: `${base}${known.path}`, ...note } : { kind: 'unset', variable, ...note };
 }
 
-/** An application's web address for the app switcher: only for applications whose APP_URL_… is a page (not DI Decision's receiver). */
+/**
+ * Applications whose APP_URL_… is not a web page: DI Decision's is its event receiver (the signed routes the console
+ * asks), DI Channels lives in Slack. A page of theirs comes only from PAGE_URL_<CLIENT_ID>.
+ */
+const NOT_A_PAGE = new Set(['di-decision', 'di-channels']);
+
+/** The variable with an application's page address when it differs from APP_URL_…, e.g. PAGE_URL_DI_DECISION (its console). */
+export const pageUrlVariable = (clientId: string): string => `PAGE_URL_${clientId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+
+/** An application's web address for the app switcher: PAGE_URL_… when set, else APP_URL_… where that is a page. */
 export function appUrlOf(clientId: string, env: NodeJS.ProcessEnv): string | null {
   const known = SETTINGS[clientId] ?? { path: '/' };
   if ('self' in known) return '/admin';
-  if ('none' in known) return null;
+  const page = safeBaseUrl(env[pageUrlVariable(clientId)]);
+  if (page) return `${page}/`;
+  if (NOT_A_PAGE.has(clientId)) return null;
   const base = safeBaseUrl(env[appUrlVariable(clientId)]);
   return base ? `${base}/` : null;
 }

@@ -437,7 +437,7 @@ test('AC-32: service connections through DI Identity and the public clients show
   const body = (await app.inject({ url: '/admin/o/acme/apps', headers: { cookie: session } })).body;
   const card = (id: string) => new RegExp(`data-app="${id}"[^>]*>([\\s\\S]*?)</section>`).exec(body)?.[1] ?? '';
   assert.match(card('di-channels'), /<li>DI Channels can read from DI Identity \(role <code>people-reader<\/code>\): DI Channels finds the suite person behind a Slack user by e-mail\.<\/li>/);
-  assert.match(card('di-release'), /<h3>Connections through DI Identity<\/h3><p class="muted">None\.<\/p>/);
+  assert.match(card('di-release'), /<h3>Connections through DI Identity<\/h3><ul><li>DI Release can read from DI Identity \(role <code>applications-reader<\/code>\): draws the suite&#39;s app switcher/);
   assert.match(card('di-decision'), /<h3>Also signs in through<\/h3><ul><li>DI Decision MCP <span class="muted">di-decision-mcp<\/span> — Lets Claude Code use DI Decision/);
   assert.match(card('di-decision'), /<li>DI Agent Factory CLI <span class="muted">di-agent-factory-cli<\/span> — Signs a person in to the tf command/);
   assert.doesNotMatch(body, /data-app="di-decision-mcp"/, 'a public client is not a product of its own');
@@ -1074,6 +1074,8 @@ test('DS-02: the shell: navigation in groups, the breadcrumb, the user, and the 
   const applications = suiteApplications(loadSuite(), {
     APP_URL_DI_RELEASE: 'https://shipscope.example.com/',
     APP_URL_DI_DECISION: 'https://pdi.example.com',
+    PAGE_URL_DI_DECISION: 'https://decide.example.com',
+    APP_URL_DI_CHANNELS: 'https://channels.example.com',
     APP_URL_SPRINTDECK: 'javascript:alert(1)',
   });
   const { app, issuer } = setup({ applications });
@@ -1089,10 +1091,12 @@ test('DS-02: the shell: navigation in groups, the breadcrumb, the user, and the 
   const switcher = /<details class="dis-menu-pop"><summary class="dis-iconbtn"[^>]*>([\s\S]*?)<\/details>/.exec(body)?.[1] ?? '';
   assert.match(switcher, /<span class="dis-swtile is-current" aria-current="page">[^]*?Admin Console<\/span><\/span>/);
   assert.match(switcher, /<a class="dis-swtile" href="https:\/\/shipscope\.example\.com\/" rel="noopener noreferrer"><span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="di-release"><img src="\/admin\/assets\/mark-di-release\.svg" alt=""><\/span><span class="dis-swtile__label">DI Release<\/span><\/a>/);
-  // DI Decision's APP_URL_… is its event receiver, not a page; Sprintdeck's is not https.
-  assert.match(switcher, /<span class="dis-swtile is-locked">[^<]*<span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="di-decision"><img src="\/admin\/assets\/mark-di-decision\.svg" alt=""><\/span><span class="dis-swtile__label">DI Decision<\/span><span class="dis-swtile__note">no page here<\/span>/);
+  // DI Decision's page is PAGE_URL_… (its console, DA4), never its APP_URL_… (the event receiver); DI Channels lives in
+  // Slack and Sprintdeck's address is not https.
+  assert.match(switcher, /<a class="dis-swtile" href="https:\/\/decide\.example\.com\/" rel="noopener noreferrer"><span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="di-decision">[^]*?<span class="dis-swtile__label">DI Decision<\/span><\/a>/);
+  assert.match(switcher, /<span class="dis-swtile is-locked"><span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="di-channels"><img src="\/admin\/assets\/mark-di-channels\.svg" alt=""><\/span><span class="dis-swtile__label">DI Channels<\/span><span class="dis-swtile__note">no page here<\/span>/);
+  assert.doesNotMatch(switcher, /channels\.example\.com|pdi\.example\.com/);
   assert.match(switcher, /<span class="dis-swtile is-locked"><span class="dis-mark-tile dis-mark-tile--lg" aria-hidden="true" data-mark="sprintdeck"><img src="\/admin\/assets\/mark-sprintdeck\.svg" alt=""><\/span><span class="dis-swtile__label">Sprintdeck<\/span>/);
-  assert.doesNotMatch(switcher, /pdi\.example\.com/);
 });
 
 test('DS-03: a state is an icon and a word; one black button per page where a form has a main action', async () => {

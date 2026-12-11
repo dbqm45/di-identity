@@ -97,7 +97,8 @@
       "description": "The suite identity service: sign-in, organizations, people, product roles and agents.",
       "roles": [
         "admin",
-        "people-reader"
+        "people-reader",
+        "applications-reader"
       ],
       "email": false
     }
@@ -166,6 +167,34 @@
         "di-decision:decisions-reader"
       ],
       "why": "DI Definition keeps a read-only copy of the suite decision index from pdi's read API (DA4)"
+    },
+    {
+      "client": "di-decision",
+      "roles": [
+        "di-identity:applications-reader"
+      ],
+      "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
+    },
+    {
+      "client": "di-release",
+      "roles": [
+        "di-identity:applications-reader"
+      ],
+      "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
+    },
+    {
+      "client": "di-definition",
+      "roles": [
+        "di-identity:applications-reader"
+      ],
+      "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
+    },
+    {
+      "client": "di-release-control",
+      "roles": [
+        "di-identity:applications-reader"
+      ],
+      "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
     }
   ],
   "identityServiceAccount": {

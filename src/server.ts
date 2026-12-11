@@ -9,8 +9,9 @@ import { postgresEventStore } from './events/store.ts';
 import { keycloakServiceAdmin } from './keycloak/admin.ts';
 import { lookupByEmail, lookupBySub } from './keycloak/people.ts';
 import { peopleRoutes } from './people-api.ts';
+import { applicationsRoutes, keycloakMemberRoles } from './applications-api.ts';
 import { adminRoutes } from './admin/routes.ts';
-import { suiteApplications } from './admin/apps.ts';
+import { safeBaseUrl, suiteApplications } from './admin/apps.ts';
 import { suiteConnections } from './admin/connections.ts';
 import { applicationConnectionStates, reportingApps } from './admin/connection-states.ts';
 import { operatingModelClient, operatingModelLink } from './admin/operating-model.ts';
@@ -58,6 +59,22 @@ if (keycloakUrl && clientSecret) {
     lookup: (email) => lookupByEmail(admin, 'suite', email),
     lookupSub: (sub) => lookupBySub(admin, 'suite', sub),
     emailClients,
+  });
+  // The suite's applications for a person (contract 0.38.0): other applications draw their app switcher from it, with a
+  // service token holding applications-reader. The console's tile links to its start page only when the console is on.
+  const suite = loadSuite();
+  const products = Object.fromEntries(suite.clients.filter((c) => c.clientId !== 'di-identity').map((c) => [c.clientId, c.roles]));
+  const consoleOn = Boolean(process.env.ADMIN_CLIENT_SECRET?.trim() || process.env.SUITE_CLIENT_SECRET_DI_ADMIN?.trim());
+  const consoleBase = safeBaseUrl(process.env.ADMIN_PUBLIC_URL);
+  applicationsRoutes(app, {
+    verifier,
+    applications: suiteApplications(suite, process.env, config.oidcAudience),
+    consoleUrl: consoleOn && consoleBase ? `${consoleBase}/admin` : null,
+    memberRoles: keycloakMemberRoles(admin, suite.realm, products),
+    appsOff: (() => {
+      const store = postgresAdminStore(pool);
+      return (organization: string) => store.appsOff(organization);
+    })(),
   });
 } else {
   app.log.warn('people lookup is off: set KEYCLOAK_URL and DI_IDENTITY_CLIENT_SECRET (or run: npm run identity -- secrets --env-file .env)');
