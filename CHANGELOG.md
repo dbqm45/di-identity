@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.39] - 2026-12-11
+
+### Added
+
+- **api:** serve the applications list for the suite's app switchers (#51)
+
 ## [0.1.38] - 2026-12-10
 
 ### Added
