@@ -63,6 +63,16 @@ przez pdi. Tylko dla tokenu konta usługowego aplikacji z listy
 Usługa czyta użytkowników kontem usługowym klienta `di-identity`; role w `realm-management` nadaje `configure`
 (`serviceRoles` i `identityServiceAccount` w `keycloak/suite.json`). Włącza je `DI_IDENTITY_CLIENT_SECRET`.
 
+`GET /api/suite/applications?organization=<alias>&sub=<id osoby>` (kontrakt 0.38.0,
+`contract/applications.schema.json`) zwraca aplikacje suity dla jednej osoby w organizacji: Admin Console na początku
+(adres jej strony startowej z `ADMIN_PUBLIC_URL`, gdy konsola jest włączona), potem aplikacje z `keycloak/suite.json`
+włączone w tej organizacji, każda z nazwą, adresem strony (jak w przełączniku konsoli, wyżej) i `access`: czy osoba ma
+w niej jakąkolwiek rolę w tej organizacji (z grup ról organizacji; role z całego realmu się nie liczą). Z tej listy
+inne aplikacje rysują przełącznik aplikacji jak w Admin Console (decyzja W5 planu redesignu w `dbqm45/pdi`). 404, gdy
+osoba nie należy do organizacji; nigdy e-maila ani nazw ról. Tylko dla tokenu konta usługowego aplikacji z listy
+`OIDC_SERVICE_CLIENTS` z rolą `di-identity:applications-reader`; `configure` nadaje ją kontom usługowym DI Decision,
+DI Release, DI Definition i DI Release Control (`serviceRoles`), więc każda z nich musi też być na tej liście.
+
 Role tylko dla kont usługowych innych aplikacji (`serviceOnlyRoles` przy kliencie) `configure` tworzy razem z klientem,
 ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś jedna:
 `di-decision:decisions-reader` dla konta usługowego DI Definition. Służy do kopii indeksu decyzji suity z API pdi
@@ -125,8 +135,14 @@ tym samym dostępem co pozostałe strony konsoli. Jedna karta na klienta produkt
 
 Adres linku pochodzi tylko z konfiguracji: `APP_URL_<CLIENT_ID>` (np. `APP_URL_DI_RELEASE`, nazwy jak przy
 `REDIRECT_…`) plus stała ścieżka ustawień danej aplikacji. Linkiem zostaje tylko adres https, a http tylko na
-localhost. Inny adres albo jego brak daje napis „Address not configured”. DI Decision nie ma linku, bo jego `APP_URL_DI_DECISION` to
-odbiornik zdarzeń, a konsola ma osobny adres (`DECIDE_DOMAIN`). DI Channels też nie, bo ustawia się go w Slacku. Konsola nie trzyma sekretów ani stanu
+localhost. Inny adres albo jego brak daje napis „Address not configured”. DI Decision nie ma linku „Open settings”, bo jego
+`APP_URL_DI_DECISION` to odbiornik zdarzeń (tam konsola pyta o połączenia i model operacyjny), a konsola DI Decision ma
+osobny adres. DI Channels też nie, bo ustawia się go w Slacku.
+
+Przełącznik aplikacji (siatka w pasku górnym) i lista aplikacji dla innych aplikacji (niżej) biorą adres strony
+z `PAGE_URL_<CLIENT_ID>`, a bez niej z `APP_URL_<CLIENT_ID>`, z tymi samymi warunkami (https, http tylko na
+localhost). DI Decision i DI Channels mają stronę tylko z `PAGE_URL_…`: dla DI Decision to adres jego konsoli
+(`PAGE_URL_DI_DECISION=https://<DECIDE_DOMAIN>`), nigdy odbiornik. Konsola nie trzyma sekretów ani stanu
 połączeń innych aplikacji: sekrety podpisu, tokeny i stan połączeń zostają w każdej aplikacji, a strona do nich
 odsyła. Oglądanie tej strony nie trafia do dziennika zmian.
 
