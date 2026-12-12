@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.40] - 2026-12-12
+
+### Added
+
+- **keycloak:** sign people in on pages in the suite's look (#52)
+
 ## [0.1.39] - 2026-12-11
 
 ### Added
