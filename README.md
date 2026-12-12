@@ -17,6 +17,7 @@ produktów jako role klientów i agenci jako osobne podmioty z właścicielem (D
 | Osoby | `src/keycloak/people.ts` | dodanie osoby do organizacji i nadanie albo odebranie roli w produkcie (po e-mailu, nazwie użytkownika albo `sub`); odmawia dla agentów |
 | Polecenia | `src/cli.ts` | administracja do czasu Admin Console (AC1) |
 | Usługa | `src/` z szablonu | `GET /health`, `GET /api/me`; tu dojdzie API Admin Console (krok 14b) |
+| Motyw logowania | `keycloak/themes/suite/`, `keycloak/Dockerfile` | strony logowania Keycloak w wyglądzie suity („Soft: logowanie”, krok 8 redesignu, [plan](docs/plan-motyw-logowania.md)): strona z adresem e-mail, błąd, wylogowanie, kod urządzenia; obraz `ghcr.io/dbqm45/di-identity-keycloak` z tymi samymi tagami co usługa |
 | Wdrożenie | `compose.yaml`, `Caddyfile`, `deploy/` | Keycloak, usługa, jeden Postgres z dwiema bazami, Caddy z TLS; konsola i API administracyjne Keycloak niedostępne z zewnątrz |
 
 Aplikacje (klienci) w `keycloak/suite.json`: `di-decision`, `di-definition`, `di-release`, `di-release-control`,
@@ -308,8 +309,9 @@ Prywatny klucz zostaje u tego, kto uruchamia agenta, poza kontenerem fazy (DZ9).
 
 ```sh
 npm ci
+docker build -t di-identity-keycloak -f keycloak/Dockerfile .     # Keycloak 26.7 z motywem logowania suity
 docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
-  -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin keycloak/keycloak:26.7 start-dev
+  -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin di-identity-keycloak start-dev
 KEYCLOAK_URL=http://localhost:8080 KEYCLOAK_ADMIN_USERNAME=admin KEYCLOAK_ADMIN_PASSWORD=admin npm run identity -- configure
 KEYCLOAK_URL=http://localhost:8080 npm test        # z testem na prawdziwym Keycloak (test/keycloak.test.ts)
 ```
@@ -322,6 +324,21 @@ ma błędu w konsoli przeglądarki (także odmowy CSP). Zrzuty trafiają do `bro
 ```sh
 cd browser-test && npm ci && npx playwright install chromium && npm test
 ```
+
+Motyw logowania w Chromium (`browser-test/login-theme.test.ts`, [plan](docs/plan-motyw-logowania.md)): na Keycloak z
+obrazu `keycloak/Dockerfile` zakłada własny realm `suite-theme-<przebieg>` (definicja z `suite.json`, Google z atrapą
+klucza, jedna organizacja z własnym dostawcą, bez której Keycloak od razu przekierowuje do Google), otwiera stronę z
+adresem e-mail, ten sam formularz bez adresu, stronę błędu, wylogowanie i kod urządzenia w szerokości komputera i
+telefonu, z tymi samymi warunkami co strony konsoli, i usuwa realm. CI uruchamia go w zadaniu `test` z Google Chrome
+runnera; zrzuty w artefakcie `sign-in-theme-screenshots`.
+
+```sh
+KEYCLOAK_URL=http://localhost:8080 npm run test:theme --prefix browser-test
+```
+
+Motyw bez budowania obrazu (szablony i arkusz od razu po zapisaniu, bo `start-dev` nie trzyma motywów w pamięci):
+Keycloak z archiwum albo kontener z katalogiem `keycloak/themes/suite` w `/opt/keycloak/themes/suite` i dowiązaniem
+`keycloak/themes/suite/login/resources/design` → `src/admin/design` (w `.gitignore`; obraz kopiuje ten katalog).
 
 Usługa lokalnie, obok innych aplikacji suity (porty: Flags API 3000, di-channels 3100, DI Definition 4317; Keycloak
 na 8180, bo 8080 bywa zajęty):

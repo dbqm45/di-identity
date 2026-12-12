@@ -2,6 +2,7 @@
   "$comment": "Desired state of the suite realm (ADR 17 in dbqm45/pdi). Applied by `npm run identity -- configure`; each run makes Keycloak match this file and changes nothing else. Organizations, people and agents are not here: they are created by commands (and later by Admin Console).",
   "realm": "suite",
   "displayName": "Delivery Intelligence Suite",
+  "loginTheme": "suite",
   "personTokenSeconds": 300,
   "agentTokenSeconds": 600,
   "clients": [

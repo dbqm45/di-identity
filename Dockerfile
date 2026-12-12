@@ -7,7 +7,7 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY src ./src
 COPY migrations ./migrations
 COPY contract ./contract
-COPY keycloak ./keycloak
+COPY keycloak/suite.json ./keycloak/suite.json
 USER node
 ENV HOST=0.0.0.0 PORT=3000
 EXPOSE 3000

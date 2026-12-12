@@ -15,7 +15,9 @@ import { AdminError, type Admin } from './admin.ts';
  * - public clients for tools that sign people in on their own machine (the MCP client of DI Decision): PKCE, no
  *   secret, no service account, never `email`; their tokens carry only the roles and audience of one product client;
  * - Google as identity provider when its client id and secret are in the environment (DI2);
- * - with Google, the browser flow `suite browser`: e-mail first, then Google; no password page (DI1).
+ * - with Google, the browser flow `suite browser`: e-mail first, then Google; no password page (DI1);
+ * - the suite's sign-in theme `loginTheme` (keycloak/themes/, in the image of keycloak/Dockerfile); a Keycloak without
+ *   it shows its built-in pages and logs an error, so the image goes out before this setting.
  */
 export interface SuiteClient {
   clientId: string;
@@ -54,6 +56,8 @@ export interface SuitePublicClient {
 export interface SuiteConfig {
   realm: string;
   displayName: string;
+  /** The realm's login theme: `suite` (keycloak/themes/suite, redesign step 8, docs/plan-motyw-logowania.md). */
+  loginTheme?: string;
   personTokenSeconds: number;
   agentTokenSeconds: number;
   clients: SuiteClient[];
@@ -148,6 +152,8 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
   const realmSettings = {
     realm: suite.realm,
     displayName: suite.displayName,
+    // Empty is Keycloak's own theme, so removing the field from suite.json brings the built-in pages back.
+    loginTheme: suite.loginTheme ?? '',
     enabled: true,
     organizationsEnabled: true,
     registrationAllowed: false,

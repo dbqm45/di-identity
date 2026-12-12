@@ -1,7 +1,8 @@
 name: CI
 
 # On every PR: the title (PRs are squash-merged, so it becomes the commit on main and drives the version,
-# RELEASING.md), types, tests against a real Postgres and Keycloak, the pinned contract copy and the image build.
+# RELEASING.md), types, tests against a real Postgres and the suite's Keycloak (with the sign-in theme, also in
+# Chromium), the pinned contract copy and the image build.
 # A title edit re-checks only the title. Pushes to main are tested by the Release workflow.
 on:
   pull_request:
@@ -18,7 +19,7 @@ jobs:
   test:
     if: github.event.action != 'edited' || github.event.changes.title
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -44,13 +45,15 @@ jobs:
         run: node scripts/check-commit-message.ts "$TITLE"
         env:
           TITLE: ${{ github.event.pull_request.title }}
-      # A real Keycloak for test/keycloak.test.ts (the suite realm is configured by the test itself).
-      - name: Start Keycloak 26.7
+      # A real Keycloak for test/keycloak.test.ts and the sign-in theme (each test configures a realm of its own): the
+      # suite's image of keycloak/Dockerfile, the one di-deploy runs, so the theme is tested as it ships.
+      - name: Start the suite's Keycloak
         if: github.event.action != 'edited'
         run: |
+          docker build -q -t keycloak:ci -f keycloak/Dockerfile .
           docker run -d --name keycloak -p 8080:8080 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
-            keycloak/keycloak:26.7 start-dev
+            keycloak:ci start-dev
       - if: github.event.action != 'edited'
         run: npm ci
       - if: github.event.action != 'edited'
@@ -68,6 +71,26 @@ jobs:
           KEYCLOAK_URL: http://localhost:8080
           KEYCLOAK_ADMIN_USERNAME: admin
           KEYCLOAK_ADMIN_PASSWORD: admin
+      # The theme's pages in Chromium (docs/plan-motyw-logowania.md): the runner's Google Chrome, so nothing is
+      # downloaded; Playwright and axe-core come from browser-test/ (own lockfile), never from the image.
+      - name: Sign-in theme in Chromium
+        if: github.event.action != 'edited'
+        run: |
+          npm ci --prefix browser-test
+          npm run test:theme --prefix browser-test
+        env:
+          KEYCLOAK_URL: http://localhost:8080
+          KEYCLOAK_ADMIN_USERNAME: admin
+          KEYCLOAK_ADMIN_PASSWORD: admin
+          CHROMIUM_PATH: /usr/bin/google-chrome
+      - name: Sign-in theme screenshots
+        if: ${{ !cancelled() && github.event.action != 'edited' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sign-in-theme-screenshots
+          path: browser-test/screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: contract/ is the pinned copy of dbqm45/di-contract
         if: github.event.action != 'edited'
         run: npm run contract:check

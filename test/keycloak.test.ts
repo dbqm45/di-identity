@@ -93,6 +93,8 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.ok(!(await scopesOf('di-release')).includes('email'));
     assert.ok((await scopesOf('di-channels')).includes('email'));
     assert.ok((await scopesOf('di-release')).includes('suite-identity'));
+    const realm = await admin.call<{ loginTheme?: string }>('GET', R);
+    assert.equal(realm.loginTheme, 'suite', "the suite's sign-in theme (keycloak/themes/suite)");
   });
 
   // DI3: a person from Google has no username of their own, and Keycloak would make it their e-mail, which then goes to

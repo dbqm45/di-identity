@@ -3,7 +3,10 @@
 # Start: docker compose up -d --build; then once: docker compose run --rm admin configure (README.md, "Wdrożenie").
 services:
   keycloak:
-    image: keycloak/keycloak:26.7
+    # The official Keycloak with the suite's sign-in theme (keycloak/Dockerfile, docs/plan-motyw-logowania.md).
+    build:
+      context: .
+      dockerfile: keycloak/Dockerfile
     command: start
     restart: unless-stopped
     environment:

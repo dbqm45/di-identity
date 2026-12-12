@@ -1,0 +1,62 @@
+/* The suite's sign-in pages in Keycloak (redesign step 8, the canvas "Soft: logowanie"; the same layout as DI Release's
+   own sign-in page). After the pinned design/tokens.css and design/components.css: only tokens, no colour written out.
+   It also styles the plain markup of Keycloak's base templates (error, expired page, sign-out, device code). */
+
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(../design/fonts/inter-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(../design/fonts/inter-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+.auth-page { min-height: 100vh; margin: 0; }
+.auth [hidden] { display: none !important; }
+.auth { max-width: 560px; margin: 0 auto; padding: var(--space-12) var(--space-4) var(--space-8); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.auth-tile { margin-bottom: var(--space-4); }
+.auth-title { margin: 0 0 var(--space-2); }
+.auth-title + .auth-card { margin-top: var(--space-4); }
+.auth-lead { margin: 0 0 var(--space-6); overflow-wrap: anywhere; }
+.auth-lead strong, .auth-lead #kc-attempted-username { color: var(--ink); font-weight: 600; }
+.auth-lead #reset-login { margin-left: var(--space-2); color: var(--ink-2); font-size: var(--text-body-size); }
+.auth-card { width: 100%; max-width: 440px; box-sizing: border-box; margin: 0; padding: var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); text-align: left; box-shadow: var(--shadow-card); border-radius: var(--radius-xl); overflow-wrap: anywhere; }
+.auth-card > *, .auth-card form { margin: 0; }
+.auth-card p { margin: 0 0 var(--space-3); }
+.auth-card p:last-child { margin-bottom: 0; }
+.auth-card :where(a:not([class])) { color: var(--ink); font-weight: 500; text-underline-offset: 3px; }
+.auth-card h3 { margin: 0 0 var(--space-2); font-size: var(--text-body-size); font-weight: 600; }
+.auth-card ul:not([class]) { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+
+/* Forms: fields stack, buttons fill the card. */
+.auth-form { display: flex; flex-direction: column; gap: var(--space-4); }
+.auth-form .dis-field, .auth-card .dis-field { margin: 0; }
+.auth-input { width: 100%; }
+.auth-block, .auth-buttons .dis-btn { width: 100%; }
+.auth-buttons { display: flex; flex-direction: column; gap: var(--space-2); }
+.auth-wrap:empty, #kc-form-options:empty { display: none; }
+.auth-secondary { background: var(--card); }
+.auth-field-error { color: var(--problem); font-size: var(--text-meta-size); }
+.dis-input[aria-invalid="true"] { border-color: var(--problem-line); }
+.auth-card input[type="submit"].dis-btn { appearance: none; }
+
+/* Messages above the form: a state's colours and its icon. */
+.auth-msg { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--neutral-line); border-radius: var(--radius-md); background: var(--neutral-bg); color: var(--ink); font-size: var(--text-body-size); line-height: 1.5; }
+.auth-msg__icon { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.auth-msg--problem { background: var(--problem-bg); border-color: var(--problem-line); }
+.auth-msg--waiting { background: var(--waiting-bg); border-color: var(--waiting-line); }
+.auth-msg--ok { background: var(--ok-bg); border-color: var(--ok-line); }
+
+/* Other ways in, the note and what follows the card. */
+.auth-or { display: flex; align-items: center; gap: var(--space-3); color: var(--muted); font-size: var(--text-meta-size); }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; border-top: 1px solid var(--line-soft); }
+.auth-providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.auth-providers a[aria-disabled="true"] { opacity: .6; pointer-events: none; }
+.auth-note { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--neutral-bg); border: 1px solid var(--line-soft); color: var(--ink-2); font-size: var(--text-meta-size); line-height: 1.5; }
+.auth-note svg { color: var(--violet); flex: none; margin-top: 1px; }
+.auth-info { color: var(--ink-2); }
+.auth-apps { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-6); }
+@media (max-width: 420px) { .auth-apps { gap: var(--space-1); } }
+.auth-app--current { border-color: var(--violet-line); background: var(--violet-soft); }
+.auth-foot { margin: var(--space-4) 0 0; color: var(--muted); font-size: var(--text-meta-size); }
+
+/* Keycloak's own markup inside the card. */
+#kc-error-message .instruction, #kc-info-message .instruction { color: var(--ink-2); }
+#traceId { color: var(--muted); font-size: var(--text-meta-size); font-family: var(--font-mono); }
+.clearfix { display: none; }
