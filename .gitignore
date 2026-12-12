@@ -5,3 +5,5 @@ notes.md
 agent-keys/
 backups/
 browser-test/screenshots/
+# The pinned design copy, linked or copied in only for a local Keycloak (keycloak/Dockerfile copies it into the image).
+keycloak/themes/suite/login/resources/design

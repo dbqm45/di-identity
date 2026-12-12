@@ -1,10 +1,11 @@
 {
   "name": "di-identity-browser-test",
   "private": true,
-  "description": "The Admin Console's pages in Chromium: WCAG 2.2 AA (axe-core), no horizontal scrolling, no console error, screenshots (docs/plan-admin-console-wyglad.md, step 5). Test-only; never part of the image.",
+  "description": "The Admin Console's pages in Chromium (pages.test.ts) and the suite's sign-in theme on a real Keycloak (login-theme.test.ts): WCAG 2.2 AA (axe-core), no horizontal scrolling, no console error, screenshots (docs/plan-admin-console-wyglad.md, step 5; docs/plan-motyw-logowania.md). Test-only; never part of the image.",
   "type": "module",
   "scripts": {
-    "test": "node --test pages.test.ts"
+    "test": "node --test pages.test.ts",
+    "test:theme": "node --test login-theme.test.ts"
   },
   "dependencies": {
     "axe-core": "4.14.1",

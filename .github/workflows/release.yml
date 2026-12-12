@@ -7,7 +7,8 @@ name: Release
 #      A version already set by hand (a merged "chore(release)" PR, or the first 0.1.0) is released as is.
 #   2. verify: types and tests (with Postgres) on that exact commit; the only test run on main.
 #   3. image: the container image of that commit, smoke-tested and pushed to ghcr.io/<owner>/<repo> (:latest,
-#      :sha-<commit>, and :X.Y.Z for a new version), for hosts that run containers (dbqm45/di-deploy).
+#      :sha-<commit>, and :X.Y.Z for a new version), for hosts that run containers (dbqm45/di-deploy); beside it the
+#      suite's Keycloak with the sign-in theme (keycloak/Dockerfile) as ghcr.io/<owner>/<repo>-keycloak, same tags.
 #   4. publish: the annotated tag vX.Y.Z on that commit, only if verify passed, and a GitHub Release.
 on:
   push:
@@ -116,7 +117,7 @@ jobs:
     needs: [prepare, verify]
     if: needs.verify.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -161,6 +162,26 @@ jobs:
           done
           docker logs smoke
           exit 1
+      # The suite's Keycloak (docs/plan-motyw-logowania.md): the official image with the sign-in theme. It must start
+      # and serve the theme's stylesheet and the pinned look under it.
+      - name: Build Keycloak
+        run: |
+          docker build --tag keycloak:candidate --file keycloak/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            --label "org.opencontainers.image.version=$VERSION" .
+      - name: Smoke test Keycloak
+        run: |
+          docker run -d --name kc --network host -e KC_HTTP_PORT=8180 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=smoke -e KC_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 16)" keycloak:candidate start-dev
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:8180/realms/master && break
+            sleep 3
+          done
+          for f in css/login.css design/tokens.css design/components.css design/marks/suite.svg design/fonts/inter-latin.woff2; do
+            docker exec kc test -s "/opt/keycloak/themes/suite/login/resources/$f" || { echo "missing $f"; docker logs kc | tail -30; exit 1; }
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8180/realms/master || { docker logs kc | tail -50; exit 1; }
       - name: Push
         env:
           GH_TOKEN: ${{ github.token }}
@@ -173,6 +194,9 @@ jobs:
             docker tag service:candidate "$image:$tag"
             docker push --quiet "$image:$tag"
             echo "pushed $image:$tag"
+            docker tag keycloak:candidate "$image-keycloak:$tag"
+            docker push --quiet "$image-keycloak:$tag"
+            echo "pushed $image-keycloak:$tag"
           done
 
   publish:
