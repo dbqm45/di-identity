@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.41] - 2026-12-13
+
+### Fixed
+
+- **admin:** take the sidebar scroll fix from design pin f3ca912 (#53)
+
 ## [0.1.40] - 2026-12-12
 
 ### Added
