@@ -196,6 +196,13 @@
         "di-identity:applications-reader"
       ],
       "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
+    },
+    {
+      "client": "sprintdeck",
+      "roles": [
+        "di-identity:applications-reader"
+      ],
+      "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
     }
   ],
   "identityServiceAccount": {
