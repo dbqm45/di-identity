@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.42] - 2026-12-13
+
+### Added
+
+- **keycloak:** let Sprintdeck read the applications list (#54)
+
 ## [0.1.41] - 2026-12-13
 
 ### Fixed
