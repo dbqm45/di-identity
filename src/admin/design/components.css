@@ -16,6 +16,9 @@
 /* @surface canvas */
 .dis-shell { display: flex; min-height: 100vh; }
 .dis-sidebar { width: var(--sidebar-w); box-sizing: border-box; padding: 14px 10px; display: flex; flex-direction: column; gap: 22px; background: var(--canvas); color: var(--ink); flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+/* A sidebar taller than the window scrolls (overflow-y above) instead of squeezing its groups and rules; with
+   .dis-menu as display: contents its children are the sidebar's flex items too. */
+.dis-sidebar > *, .dis-menu > * { flex-shrink: 0; }
 .dis-sidebar__group { display: flex; flex-direction: column; gap: 2px; }
 .dis-sidebar__app { display: flex; align-items: center; gap: 10px; padding: 0 10px 10px; }
 .dis-sidebar__app-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
