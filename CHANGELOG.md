@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.44] - 2026-12-14
+
+### Added
+
+- **keycloak:** let DI Quality read story criteria from DI Definition (#56)
+
 ## [0.1.43] - 2026-12-14
 
 ### Added
