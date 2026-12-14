@@ -72,7 +72,7 @@ w niej jakąkolwiek rolę w tej organizacji (z grup ról organizacji; role z ca�
 inne aplikacje rysują przełącznik aplikacji jak w Admin Console (decyzja W5 planu redesignu w `dbqm45/pdi`). 404, gdy
 osoba nie należy do organizacji; nigdy e-maila ani nazw ról. Tylko dla tokenu konta usługowego aplikacji z listy
 `OIDC_SERVICE_CLIENTS` z rolą `di-identity:applications-reader`; `configure` nadaje ją kontom usługowym DI Decision,
-DI Release, DI Definition, DI Release Control i Sprintdecka (`serviceRoles`), więc każda z nich musi też być na tej liście.
+DI Release, DI Definition, DI Release Control, Sprintdecka i DI Quality (`serviceRoles`), więc każda z nich musi też być na tej liście.
 
 Role tylko dla kont usługowych innych aplikacji (`serviceOnlyRoles` przy kliencie) `configure` tworzy razem z klientem,
 ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś jedna:
