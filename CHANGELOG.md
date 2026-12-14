@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.43] - 2026-12-14
+
+### Added
+
+- **keycloak:** let DI Quality read the applications list (#55)
+
 ## [0.1.42] - 2026-12-13
 
 ### Added
