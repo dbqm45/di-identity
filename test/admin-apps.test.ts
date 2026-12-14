@@ -36,6 +36,9 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.deepEqual(byId['di-decision']!.alsoVia.map((p) => p.clientId), ['di-decision-mcp', 'di-agent-factory-cli']);
   assert.deepEqual(byId['di-channels']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:people-reader']);
   assert.deepEqual(byId['di-definition']!.reads.map((c) => `${c.target}:${c.role}`), ['di-decision:decisions-reader', 'di-identity:applications-reader']);
+  assert.deepEqual(byId['di-quality']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:applications-reader', 'di-definition:items-reader']);
+  assert.deepEqual(byId['di-definition']!.readBy.map((c) => `${c.client}:${c.role}`), ['di-quality:items-reader']);
+  assert.deepEqual(byId['di-definition']!.roles, ['viewer', 'editor', 'admin'], 'items-reader is for service accounts only');
   for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control', 'sprintdeck', 'di-quality']) {
     assert.ok(byId[app]!.reads.some((c) => c.target === 'di-identity' && c.role === 'applications-reader'), `${app} may read the applications list`);
   }
