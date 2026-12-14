@@ -564,6 +564,13 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const reader = await createVerifier({ issuer, audience: 'di-decision', serviceClients: ['di-definition'], fetchJwks: discoveryJwks(issuer) }).verify(String(definition.body.access_token));
     assert.equal(reader.kind, 'service');
     assert.deepEqual(reader.roles, ['decisions-reader']);
+    // DI Quality reads a story's acceptance criteria from DI Definition with its own service token (role
+    // di-definition:items-reader, step Q4 of the DI Quality service plan).
+    const quality = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-quality', client_secret: await secretOf('di-quality') });
+    assert.equal(quality.status, 200);
+    const items = await createVerifier({ issuer, audience: 'di-definition', serviceClients: ['di-quality'], fetchJwks: discoveryJwks(issuer) }).verify(String(quality.body.access_token));
+    assert.equal(items.kind, 'service');
+    assert.deepEqual(items.roles, ['items-reader']);
     const app = buildApp({ version: 't', verifier, eventsSecret: 'x'.repeat(32), vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
     const emailClients = suite.clients.filter((c) => c.email).map((c) => c.clientId);
     assert.ok(emailClients.includes('di-channels'));

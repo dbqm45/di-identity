@@ -29,6 +29,9 @@
         "editor",
         "admin"
       ],
+      "serviceOnlyRoles": [
+        "items-reader"
+      ],
       "email": false
     },
     {
@@ -203,14 +206,20 @@
         "di-identity:applications-reader"
       ],
       "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
-    }
-,
+    },
     {
       "client": "di-quality",
       "roles": [
         "di-identity:applications-reader"
       ],
       "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
+    },
+    {
+      "client": "di-quality",
+      "roles": [
+        "di-definition:items-reader"
+      ],
+      "why": "shows a story's acceptance criteria from DI Definition next to the latest test results that name them (step Q4 of dbqm45/qa-platform docs/plan-quality-service.pl.md)"
     }
   ],
   "identityServiceAccount": {

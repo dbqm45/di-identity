@@ -75,9 +75,11 @@ osoba nie należy do organizacji; nigdy e-maila ani nazw ról. Tylko dla tokenu 
 DI Release, DI Definition, DI Release Control, Sprintdecka i DI Quality (`serviceRoles`), więc każda z nich musi też być na tej liście.
 
 Role tylko dla kont usługowych innych aplikacji (`serviceOnlyRoles` przy kliencie) `configure` tworzy razem z klientem,
-ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś jedna:
+ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś dwie:
 `di-decision:decisions-reader` dla konta usługowego DI Definition. Służy do kopii indeksu decyzji suity z API pdi
-(`GET /api/v1/decisions/changes`, DA4).
+(`GET /api/v1/decisions/changes`, DA4). `di-definition:items-reader` dla konta usługowego DI Quality: kryteria
+akceptacji historyjki z DI Definition obok ostatnich wyników testów, które je nazywają (krok Q4 planu
+`docs/plan-quality-service.pl.md` w `dbqm45/qa-platform`).
 
 ## Admin Console (AC1)
 
