@@ -65,7 +65,7 @@
     {
       "clientId": "di-quality",
       "name": "DI Quality",
-      "description": "Runs Gherkin scenarios against an application and sends the result to DI Decision as evidence at a gate.",
+      "description": "Runs Gherkin scenarios against an application and shows the test results and reports of your organization's projects.",
       "roles": [
         "viewer",
         "editor",
@@ -199,6 +199,14 @@
     },
     {
       "client": "sprintdeck",
+      "roles": [
+        "di-identity:applications-reader"
+      ],
+      "why": "draws the suite's app switcher from DI Identity's list of applications for the signed-in person (contract 0.38.0, W5)"
+    }
+,
+    {
+      "client": "di-quality",
       "roles": [
         "di-identity:applications-reader"
       ],

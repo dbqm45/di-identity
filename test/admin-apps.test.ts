@@ -36,7 +36,7 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.deepEqual(byId['di-decision']!.alsoVia.map((p) => p.clientId), ['di-decision-mcp', 'di-agent-factory-cli']);
   assert.deepEqual(byId['di-channels']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:people-reader']);
   assert.deepEqual(byId['di-definition']!.reads.map((c) => `${c.target}:${c.role}`), ['di-decision:decisions-reader', 'di-identity:applications-reader']);
-  for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control', 'sprintdeck']) {
+  for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control', 'sprintdeck', 'di-quality']) {
     assert.ok(byId[app]!.reads.some((c) => c.target === 'di-identity' && c.role === 'applications-reader'), `${app} may read the applications list`);
   }
   assert.ok(!byId['di-channels']!.reads.some((c) => c.role === 'applications-reader'), 'DI Channels has no page, so no switcher');
