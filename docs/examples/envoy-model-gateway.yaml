@@ -1,0 +1,95 @@
+# The model gateway of an organization, in Envoy 1.36, letting through only suite tokens of the listed applications
+# (AN14 step 4, docs/gateway-modelu.md). Replace:
+# - id.example.com: the address of DI Identity (ID_DOMAIN in di-deploy), in the issuer, the JWKS address and the
+#   suite_jwks cluster;
+# - models.example.internal:8000: your model service (or the provider's API, with its key added by Envoy);
+# - the listener: DI Definition calls the gateway only over https, so put a TLS transport_socket on it or a proxy with
+#   TLS in front of it.
+static_resources:
+  listeners:
+  - name: model_gateway
+    address: { socket_address: { address: 0.0.0.0, port_value: 10000 } }
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: model_gateway
+          route_config:
+            virtual_hosts:
+            - name: models
+              domains: ["*"]
+              routes:
+              - match: { prefix: "/v1/" }
+                route: { cluster: model_backend, timeout: 600s }
+          http_filters:
+          # 1. The token: signature with a key of the suite's JWKS, iss, aud di-model-gateway, exp.
+          - name: envoy.filters.http.jwt_authn
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+              providers:
+                di_suite:
+                  issuer: https://id.example.com/realms/suite
+                  audiences: [di-model-gateway]
+                  remote_jwks:
+                    http_uri:
+                      uri: https://id.example.com/realms/suite/protocol/openid-connect/certs
+                      cluster: suite_jwks
+                      timeout: 5s
+                    # Envoy does not fetch the keys again for an unknown kid: keep them at most 10 minutes.
+                    cache_duration: 600s
+                    async_fetch: {}
+                  # The suite token goes no further than the gateway.
+                  forward: false
+                  payload_in_metadata: suite_token
+                  clock_skew_seconds: 30
+              rules:
+              - match: { prefix: "/" }
+                requires: { provider_name: di_suite }
+          # 2. azp: only the model clients of the applications you let in (keycloak/suite.json, modelClients).
+          - name: envoy.filters.http.rbac
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+              rules:
+                action: ALLOW
+                policies:
+                  suite-applications:
+                    permissions: [{ any: true }]
+                    principals:
+                    - sourced_metadata:
+                        metadata_matcher:
+                          filter: envoy.filters.http.jwt_authn
+                          path: [{ key: suite_token }, { key: azp }]
+                          value: { string_match: { exact: di-definition-model } }
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  - name: suite_jwks
+    type: LOGICAL_DNS
+    dns_lookup_family: V4_PREFERRED
+    connect_timeout: 5s
+    load_assignment:
+      cluster_name: suite_jwks
+      endpoints:
+      - lb_endpoints:
+        - endpoint: { address: { socket_address: { address: id.example.com, port_value: 443 } } }
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        sni: id.example.com
+        common_tls_context:
+          validation_context:
+            trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher: { exact: id.example.com }
+  - name: model_backend
+    type: LOGICAL_DNS
+    connect_timeout: 5s
+    load_assignment:
+      cluster_name: model_backend
+      endpoints:
+      - lb_endpoints:
+        - endpoint: { address: { socket_address: { address: models.example.internal, port_value: 8000 } } }
