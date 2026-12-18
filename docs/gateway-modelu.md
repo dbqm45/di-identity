@@ -28,7 +28,7 @@ dostawcy. Token to JWT wydany przez DI Identity klientowi modelu tej aplikacji (
 | nagłówek | `alg` = `RS256`, `typ` = `JWT`, `kid` = identyfikator klucza z JWKS |
 | `iss` | `https://<adres DI Identity>/realms/suite`, na serwerze z di-deploy `https://${ID_DOMAIN}/realms/suite` |
 | `aud` | `di-model-gateway` (napis, nie lista) |
-| `azp` | klient modelu aplikacji, dziś tylko `di-definition-model` (DI Definition) |
+| `azp` | klient modelu aplikacji: `di-definition-model` (DI Definition) albo `di-channels-model` (DI Channels) |
 | `sub` | identyfikator konta usługowego tego klienta, stały w jednej instalacji suity |
 | `typ` | `Bearer` |
 | `iat`, `exp` | token ważny 300 s; aplikacja bierze nowy na 30 s przed końcem |
@@ -45,7 +45,7 @@ nigdy nie trafia do gatewaya.
 | wydawca (issuer) | `https://<adres DI Identity>/realms/suite` |
 | klucze (JWKS) | `https://<adres DI Identity>/realms/suite/protocol/openid-connect/certs` (także w `jwks_uri` dokumentu `/.well-known/openid-configuration` tego wydawcy) |
 | odbiorca (audience) | `di-model-gateway` |
-| dozwolone `azp` | aplikacje, które gateway ma obsługiwać: `di-definition-model` |
+| dozwolone `azp` | aplikacje, które gateway ma obsługiwać: `di-definition-model`, `di-channels-model` |
 | algorytm | tylko `RS256` |
 | tolerancja zegara | najwyżej 60 s (przykład: 30 s) |
 | czas trzymania kluczy | najwyżej 10 minut, odświeżanie w tle |

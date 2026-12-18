@@ -34,12 +34,13 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.equal(byId['di-channels']!.settings.kind, 'none');
   assert.equal(byId['di-admin']!.settings.kind, 'self');
   assert.deepEqual(byId['di-decision']!.alsoVia.map((p) => p.clientId), ['di-decision-mcp', 'di-agent-factory-cli']);
-  assert.deepEqual(byId['di-channels']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:people-reader']);
+  assert.deepEqual(byId['di-channels']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:people-reader', 'di-identity:model-connection-reader']);
   assert.deepEqual(byId['di-definition']!.reads.map((c) => `${c.target}:${c.role}`), ['di-decision:decisions-reader', 'di-identity:applications-reader', 'di-identity:model-connection-reader']);
   assert.deepEqual(byId['di-quality']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:applications-reader', 'di-definition:items-reader']);
   assert.deepEqual(byId['di-definition']!.readBy.map((c) => `${c.client}:${c.role}`), ['di-quality:items-reader']);
   assert.deepEqual(byId['di-definition']!.roles, ['viewer', 'editor', 'admin'], 'items-reader is for service accounts only');
   assert.equal(byId['di-definition']!.modelClient, 'di-definition-model', 'DI Definition calls a model gateway with a token of its own client');
+  assert.equal(byId['di-channels']!.modelClient, 'di-channels-model', 'so does DI Channels');
   assert.equal(byId['di-release']!.modelClient, undefined);
   for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control', 'sprintdeck', 'di-quality']) {
     assert.ok(byId[app]!.reads.some((c) => c.target === 'di-identity' && c.role === 'applications-reader'), `${app} may read the applications list`);

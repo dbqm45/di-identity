@@ -155,6 +155,12 @@
       "name": "DI Definition at the model gateway",
       "app": "di-definition",
       "why": "AN14 step 3 (contract 0.40.0, decision DS5): with authentication suite_token, DI Definition shows its organization's model gateway a token of this client instead of its own service token, which carries roles in DI Decision and DI Identity and must not leave the suite. No role, no person claim, audience di-model-gateway only; the gateway checks it with the suite's JWKS and azp."
+    },
+    {
+      "clientId": "di-channels-model",
+      "name": "DI Channels at the model gateway",
+      "app": "di-channels",
+      "why": "AN14, DI Channels after DI Definition: suggestions and thread summaries with the organization's model. With authentication suite_token, DI Channels shows the organization's model gateway a token of this client instead of its own service token, which reads people in DI Identity. No role, no person claim, audience di-model-gateway only."
     }
   ],
   "identityProviders": [
@@ -236,6 +242,13 @@
         "di-identity:model-connection-reader"
       ],
       "why": "reads the organization's model connection (address, authentication, chosen models; never a key) set in the Admin Console, the first application of AN14 step 3 (contract 0.40.0, decision DS5)"
+    },
+    {
+      "client": "di-channels",
+      "roles": [
+        "di-identity:model-connection-reader"
+      ],
+      "why": "reads the organization's model connection (address, authentication, chosen models; never a key) for suggestions and thread summaries, the second application of AN14 (contract 0.40.1, decision DS5)"
     }
   ],
   "identityServiceAccount": {
