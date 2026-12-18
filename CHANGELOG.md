@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.46] - 2026-12-18
+
+### Added
+
+- **keycloak:** add a model gateway client without roles (58)
+
 ## [0.1.45] - 2026-12-18
 
 ### Added
