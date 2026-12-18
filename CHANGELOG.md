@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.45] - 2026-12-18
+
+### Added
+
+- **admin:** add the organization's AI model connection (AN14) (#57)
+
 ## [0.1.44] - 2026-12-14
 
 ### Added
