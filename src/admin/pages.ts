@@ -4,6 +4,7 @@ import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
 import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
 import type { ChannelsState, Field as ChannelsField } from './channels-settings.ts';
+import { REASON_TEXT, type AppStatus, type Check, type ModelConnection } from './model-connection.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
 import { ICON_SHAPES, STYLESHEET, logoOf, markOf } from './assets.ts';
 
@@ -18,7 +19,7 @@ export const escape = (value: unknown): string =>
 interface PageContext {
   session: AdminSession;
   org: string;
-  section: 'home' | 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log';
+  section: 'home' | 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'model' | 'log';
   /** The suite's applications for the app switcher (their address only from configuration). */
   apps?: Pick<Application, 'clientId' | 'name' | 'url'>[];
   /** The sidebar's Connected section, for an admin of the organization (step 4); left out when absent. */
@@ -43,6 +44,7 @@ const ICONS = {
   connections: '<path d="M9 7V3"/><path d="M15 7V3"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>',
   'operating-model': '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/>',
   channels: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/>',
+  model: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
   log: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   // The icons every application of the suite shares come from the pinned design (the states, menu, chevron, grid).
   ...ICON_SHAPES,
@@ -70,7 +72,7 @@ const appTile = (clientId: string, name: string, size: '' | ' dis-mark-tile--lg'
 
 const NAV: { group: string; items: [PageContext['section'], string][] }[] = [
   { group: 'Organization', items: [['people', 'People'], ['invitations', 'Invitations'], ['sign-in', 'Sign-in'], ['agents', 'Agents']] },
-  { group: 'Suite', items: [['apps', 'Applications'], ['connections', 'Connections'], ['operating-model', 'Operating model'], ['channels', 'Channels']] },
+  { group: 'Suite', items: [['apps', 'Applications'], ['connections', 'Connections'], ['operating-model', 'Operating model'], ['channels', 'Channels'], ['model', 'AI model']] },
   { group: '', items: [['log', 'Change log']] },
 ];
 
@@ -677,6 +679,84 @@ export function channelsBody(org: string, view: ChannelsView): string {
   const form = `<section class="card" data-section="form"><h2>Change the rules</h2><form method="post" action="/admin/o/${escape(org)}/channels/settings">${csrfField(csrf)}<input type="hidden" name="base" value="${escape(s.updated_at ?? '')}">
 ${fields.join('\n')}<button type="submit" class="dis-btn--primary">Save</button></form></section>`;
   return `${head}${form}<p class="muted">DI Channels checks the rules again and notes each change with your name.</p>${history}`;
+}
+
+/** The AI model page (AN14 step 2): the connection DI Identity keeps and what each connected application says. */
+export interface ModelView {
+  connection: ModelConnection | null;
+  apps: ({ app: string; status: AppStatus } | { app: string; unavailable: string })[];
+  csrf: string;
+  /** The console runs on localhost: an http address on localhost is allowed too. */
+  allowLocal: boolean;
+}
+
+const utc = (at: string) => `${escape(at.replace('T', ' ').slice(0, 16))} UTC`;
+const AUTH_TEXT = {
+  suite_token: 'Suite token: each application sends its own service token from DI Identity; the gateway checks it with the suite\'s keys (JWKS). No key anywhere in the suite.',
+  app_key: 'Key in each application: the gateway takes only a key, which each application holds in its own configuration.',
+} as const;
+
+export function modelBody(org: string, view: ModelView): string {
+  const { connection: c, csrf } = view;
+  const base = `/admin/o/${escape(org)}/model`;
+  const hidden = `${csrfField(csrf)}<input type="hidden" name="base" value="${escape(c?.updated_at ?? '')}">`;
+  const intro = `<h1>AI model</h1>
+<p>The model the suite's applications use for ${escape(org)}: your own gateway or a provider's API. You give the address and how the applications authenticate; an application reads the list of models there, which also tells the protocol (OpenAI or Anthropic), and you choose the models from it. The suite keeps no key.</p>`;
+  const address = `<form method="post" action="${base}/address">${hidden}
+<p><label>Address<br><input type="url" name="base_url" required maxlength="300" size="50" value="${escape(c?.base_url ?? '')}" placeholder="https://llm.example.com"></label><br><span class="muted">Without /v1: the applications add /v1/models and the rest. https${view.allowLocal ? ', or http on localhost' : ''}.</span></p>
+<fieldset><legend>How the applications authenticate</legend>${(['suite_token', 'app_key'] as const).map((a) => `<p><label><input type="radio" name="auth" value="${a}"${(c?.auth ?? 'suite_token') === a ? ' checked' : ''}> ${escape(AUTH_TEXT[a])}</label></p>`).join('')}</fieldset>
+<button type="submit"${c ? '' : ' class="dis-btn--primary"'}>${c ? 'Save the address' : 'Connect'}</button></form>`;
+  const appsCard = `<section class="card" data-section="apps"><h2>Applications</h2>${view.apps.length
+    ? `<table><thead><tr><th>Application</th><th>Model from</th><th>Key</th><th>AI</th></tr></thead><tbody>${view.apps.map((a) => 'status' in a
+      ? `<tr data-app="${escape(a.app)}"><td>${escape(a.app)}</td><td>${a.status.source === 'suite' ? 'this page' : a.status.source === 'env' ? 'its environment' : '<span class="muted">nowhere</span>'}${a.status.model ? ` · <code>${escape(a.status.model)}</code>` : ''}</td><td>${a.status.key === 'present' ? 'present' : a.status.key === 'missing' ? pill('waiting', 'Missing') : '<span class="muted">not needed</span>'}</td><td>${a.status.ai === 'on' ? pill('ok', 'On') : `${pill('neutral', 'Off')}${a.status.reason ? ` <span class="muted">${escape(REASON_TEXT[a.status.reason])}</span>` : ''}`}</td></tr>`
+      : `<tr data-app="${escape(a.app)}"><td>${escape(a.app)}</td><td colspan="3">${pill('neutral', 'No answer')} <span class="muted">${escape(a.unavailable)}</span></td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted">No application is connected to this page yet. An application reads the list and checks a model for this page once APP_URL_&lt;CLIENT_ID&gt; and MODEL_SECRET_&lt;CLIENT_ID&gt; are set for it in DI Identity (DI Definition first).</p>'}</section>`;
+  if (!c) return `${intro}<section class="card" data-section="connect"><h2>Connect a model</h2>${address}</section>${appsCard}`;
+
+  const listing = c.listing;
+  const listed = listing?.outcome === 'listed' ? listing : null;
+  const missing = listed ? [c.default_model, c.fast_model].filter((m): m is string => m !== null && !listed.models.includes(m)) : [];
+  const connectionCard = `<section class="card" data-section="connection"><h2>Connection</h2><table><tbody>
+<tr><td>Address</td><td><code>${escape(c.base_url)}</code></td></tr>
+<tr><td>Authentication</td><td>${escape(AUTH_TEXT[c.auth])}</td></tr>
+<tr><td>Protocol</td><td>${c.protocol ? escape(c.protocol === 'openai' ? 'OpenAI' : 'Anthropic') : '<span class="muted">not known until the list is read</span>'}</td></tr>
+<tr><td>Changed</td><td>${utc(c.updated_at)} by ${escape(c.updated_by.name)}</td></tr></tbody></table>
+<h3>Change the address or the authentication</h3>${address}<p class="muted">Another address clears the protocol, the list and the chosen models.</p>
+<p>${dangerLink(`${base}/remove`, 'Remove the connection')} <span class="muted">The applications take their own settings again.</span></p></section>`;
+
+  const listLine = !listing
+    ? '<p class="muted">The list has not been read yet.</p>'
+    : listing.outcome === 'listed'
+      ? `<p>${pill('ok', 'Read')} ${listing.models.length} models, ${utc(listing.at)}${listing.via ? ` by ${escape(listing.via)}` : ''}.</p>`
+      : `<p>${pill('problem', 'Not read')} ${escape(REASON_TEXT[listing.reason ?? 'other'])}, ${utc(listing.at)}${listing.via ? ` by ${escape(listing.via)}` : ''}.</p>`;
+  const warn = missing.length ? `<p class="error" data-warning="not-listed">${pill('waiting', 'Not on the list')} The gateway no longer lists ${missing.map((m) => `<code>${escape(m)}</code>`).join(' and ')}: choose again.</p>` : '';
+  const options = (current: string | null, none: boolean) =>
+    `${none ? `<option value=""${current ? '' : ' selected'}>none: the default model for everything</option>` : ''}${listed!.models.map((m) => `<option value="${escape(m)}"${m === current ? ' selected' : ''}>${escape(m)}</option>`).join('')}`;
+  const choose = listed && listed.models.length
+    ? `<form method="post" action="${base}/models">${hidden}
+<p><label>Default model<br><select name="default_model" required>${c.default_model && !listed.models.includes(c.default_model) ? '<option value="" selected disabled>choose</option>' : ''}${options(c.default_model ?? listed.models[0]!, false)}</select></label></p>
+<p><label>Fast model <span class="muted">(optional, for short and frequent tasks)</span><br><select name="fast_model">${options(c.fast_model, true)}</select></label></p>
+<button type="submit" class="dis-btn--primary">Save the models</button></form>`
+    : '';
+  const modelsCard = `<section class="card" data-section="models"><h2>Models</h2>
+<p>Default: ${c.default_model ? `<code>${escape(c.default_model)}</code>` : '<span class="muted">not chosen</span>'} · Fast: ${c.fast_model ? `<code>${escape(c.fast_model)}</code>` : '<span class="muted">none</span>'}</p>
+${listLine}${warn}<form method="post" action="${base}/list">${hidden}<button type="submit">Read the model list</button></form>${choose}</section>`;
+
+  const lastCheck = (model: string): Check | undefined => (c.checks ?? []).find((k) => k.model === model);
+  const checkRow = (which: 'default' | 'fast', model: string | null) => {
+    if (!model) return '';
+    const k = lastCheck(model);
+    const result = !k ? '<span class="muted">not checked</span>'
+      : k.outcome === 'passed'
+        ? `${pill('ok', 'Passed')} ${utc(k.at)}${k.latency_ms !== undefined ? `, ${k.latency_ms} ms` : ''}${k.answered_by ? `, answered by <code>${escape(k.answered_by)}</code>` : ''}${k.via ? ` · ${escape(k.via)}` : ''}`
+        : `${pill('problem', 'Failed')} ${escape(REASON_TEXT[k.reason ?? 'other'])}, ${utc(k.at)}${k.via ? ` · ${escape(k.via)}` : ''}`;
+    return `<tr data-check="${which}"><td>${which === 'default' ? 'Default' : 'Fast'} <code>${escape(model)}</code></td><td>${result}</td><td><form method="post" action="${base}/check">${hidden}<input type="hidden" name="which" value="${which}"><button type="submit">Check the model</button></form></td></tr>`;
+  };
+  const checkCard = c.default_model
+    ? `<section class="card" data-section="check"><h2>Check</h2><table><tbody>${checkRow('default', c.default_model)}${checkRow('fast', c.fast_model)}</tbody></table>
+<p class="muted">A check sends one short request to the model that must answer in a fixed JSON shape. Your organization pays for it at the gateway; the suite keeps neither the request nor the answer.</p></section>`
+    : '';
+  return `${intro}${connectionCard}${modelsCard}${checkCard}${appsCard}`;
 }
 
 /** What the invited person sees after joining. */

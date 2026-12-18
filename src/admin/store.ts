@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type { Check, Listing, ModelConnection } from './model-connection.ts';
 
 /**
  * Sessions and the change log of the admin console (docs/plan-admin-console.md). A session is found by the SHA-256 of
@@ -61,7 +62,26 @@ export interface AdminStore {
   appsOff(organization: string): Promise<string[]>;
   /** Turns an application off (`off`) or on again in the organization; `by` is the admin's subject. */
   setAppOff(organization: string, clientId: string, off: boolean, by: string): Promise<void>;
+  /** The organization's connection to its model (AN14), or null. */
+  modelConnection(organization: string): Promise<ModelConnection | null>;
+  /**
+   * Saves the whole connection, only if it is still the one with `base` as its `updated_at` (null: none yet); false when
+   * someone changed or removed it meanwhile.
+   */
+  saveModelConnection(connection: ModelConnection, base: string | null): Promise<boolean>;
+  /** Keeps the latest listing (and the protocol it found), without changing `updated_at`; false without a connection. */
+  setModelListing(organization: string, listing: Listing): Promise<boolean>;
+  /** Keeps the latest check of one model, replacing the earlier one of that model; false without a connection. */
+  setModelCheck(organization: string, check: Check): Promise<boolean>;
+  /** Removes the connection; false when there was none. */
+  removeModelConnection(organization: string): Promise<boolean>;
 }
+
+/** The checks kept: at most one per model, only of the models still chosen (contract 0.40.0). */
+export const keptChecks = (connection: Pick<ModelConnection, 'default_model' | 'fast_model'>, checks: Check[]): Check[] => {
+  const chosen = [connection.default_model, connection.fast_model].filter((m): m is string => m !== null);
+  return chosen.flatMap((m) => checks.filter((c) => c.model === m).slice(-1));
+};
 
 interface InvitationRow {
   id: string; organization: string; roles: string[]; created_by_sub: string; created_by_name: string; created_at: Date; expires_at: Date;
@@ -73,8 +93,67 @@ const fromRow = (r: InvitationRow): Invitation => ({
   expiresAt: r.expires_at, usedAt: r.used_at, usedBySub: r.used_by_sub, revokedAt: r.revoked_at,
 });
 
+interface ModelRow {
+  organization: string; base_url: string; auth: ModelConnection['auth']; protocol: ModelConnection['protocol']; default_model: string | null; fast_model: string | null;
+  listing: Listing | null; checks: Check[]; updated_at: string; updated_by: ModelConnection['updated_by'];
+}
+const modelFromRow = (r: ModelRow): ModelConnection => ({
+  organization: r.organization, base_url: r.base_url, auth: r.auth, protocol: r.protocol, default_model: r.default_model, fast_model: r.fast_model,
+  ...(r.listing ? { listing: r.listing } : {}), ...(r.checks.length ? { checks: r.checks } : {}), updated_at: r.updated_at, updated_by: r.updated_by,
+});
+
 export function postgresAdminStore(pool: pg.Pool): AdminStore {
   return {
+    async modelConnection(organization) {
+      const { rows } = await pool.query<ModelRow>(
+        'SELECT organization, base_url, auth, protocol, default_model, fast_model, listing, checks, updated_at, updated_by FROM model_connections WHERE organization = $1',
+        [organization],
+      );
+      return rows[0] ? modelFromRow(rows[0]) : null;
+    },
+    async saveModelConnection(c, base) {
+      const values = [c.organization, c.base_url, c.auth, c.protocol, c.default_model, c.fast_model, c.listing ? JSON.stringify(c.listing) : null,
+        JSON.stringify(keptChecks(c, c.checks ?? [])), c.updated_at, JSON.stringify(c.updated_by)];
+      const { rowCount } = base === null
+        ? await pool.query(
+          `INSERT INTO model_connections (organization, base_url, auth, protocol, default_model, fast_model, listing, checks, updated_at, updated_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (organization) DO NOTHING`, values)
+        : await pool.query(
+          `UPDATE model_connections SET base_url = $2, auth = $3, protocol = $4, default_model = $5, fast_model = $6, listing = $7, checks = $8, updated_at = $9,
+           updated_by = $10 WHERE organization = $1 AND updated_at = $11`, [...values, base]);
+      return rowCount === 1;
+    },
+    async setModelListing(organization, listing) {
+      const { rowCount } = await pool.query(
+        `UPDATE model_connections SET listing = $2, protocol = CASE WHEN $3::text IS NULL THEN protocol ELSE $3 END WHERE organization = $1`,
+        [organization, JSON.stringify(listing), listing.outcome === 'listed' ? listing.protocol : null],
+      );
+      return rowCount === 1;
+    },
+    async setModelCheck(organization, check) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query<ModelRow>('SELECT default_model, fast_model, checks FROM model_connections WHERE organization = $1 FOR UPDATE', [organization]);
+        const r = rows[0];
+        if (!r) {
+          await client.query('ROLLBACK');
+          return false;
+        }
+        await client.query('UPDATE model_connections SET checks = $2 WHERE organization = $1', [organization, JSON.stringify(keptChecks(r, [...r.checks.filter((x) => x.model !== check.model), check]))]);
+        await client.query('COMMIT');
+        return true;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async removeModelConnection(organization) {
+      const { rowCount } = await pool.query('DELETE FROM model_connections WHERE organization = $1', [organization]);
+      return rowCount === 1;
+    },
     async saveSession(idHash, s) {
       await pool.query('DELETE FROM admin_sessions WHERE expires_at < now()');
       await pool.query(
@@ -150,14 +229,45 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
 
 /** For tests and for running without a database. */
 export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
-  sessions: Map<string, AdminSession>; events: AdminEvent[]; invitationsByHash: Map<string, Invitation>; off: Set<string>;
+  sessions: Map<string, AdminSession>; events: AdminEvent[]; invitationsByHash: Map<string, Invitation>; off: Set<string>; models: Map<string, ModelConnection>;
 } {
   const off = new Set<string>();
   const sessions = new Map<string, AdminSession>();
   const events: AdminEvent[] = [];
   const invitations = new Map<string, Invitation>();
   const open = (i: Invitation, at: Date) => !i.usedAt && !i.revokedAt && i.expiresAt > at;
+  const models = new Map<string, ModelConnection>();
   return {
+    models,
+    async modelConnection(organization) {
+      const c = models.get(organization);
+      return c ? structuredClone(c) : null;
+    },
+    async saveModelConnection(c, base) {
+      if ((models.get(c.organization)?.updated_at ?? null) !== base) return false;
+      const checks = keptChecks(c, c.checks ?? []);
+      const { checks: _all, ...rest } = structuredClone(c);
+      models.set(c.organization, { ...rest, ...(checks.length ? { checks } : {}) });
+      return true;
+    },
+    async setModelListing(organization, listing) {
+      const c = models.get(organization);
+      if (!c) return false;
+      c.listing = structuredClone(listing);
+      if (listing.outcome === 'listed') c.protocol = listing.protocol;
+      return true;
+    },
+    async setModelCheck(organization, check) {
+      const c = models.get(organization);
+      if (!c) return false;
+      const checks = keptChecks(c, [...(c.checks ?? []).filter((x) => x.model !== check.model), structuredClone(check)]);
+      if (checks.length) c.checks = checks;
+      else delete c.checks;
+      return true;
+    },
+    async removeModelConnection(organization) {
+      return models.delete(organization);
+    },
     sessions,
     events,
     invitationsByHash: invitations,

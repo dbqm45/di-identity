@@ -19,6 +19,8 @@ import { channelsSettingsClient, channelsSettingsLink } from './admin/channels-s
 import { keycloakDirectory } from './admin/directory.ts';
 import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
+import { modelAppClient, modelAppLinks } from './admin/model-connection.ts';
+import { modelConnectionRoutes } from './model-connection-api.ts';
 import { loadSuite } from './keycloak/configure.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -44,6 +46,13 @@ const app = buildApp({
   },
   logger: true,
 });
+
+// An organization's model connection for the suite's applications (AN14 step 2, contract 0.40.0): read from this
+// service's database, with a service token holding model-connection-reader.
+modelConnectionRoutes(app, { verifier, read: (() => {
+  const store = postgresAdminStore(pool);
+  return (organization: string) => store.modelConnection(organization);
+})() });
 
 // The people lookup for other suite applications (DI Channels), with the di-identity service account. Off until its
 // secret is set: KEYCLOAK_URL (internal) and DI_IDENTITY_CLIENT_SECRET (client di-identity in the suite realm), or
@@ -102,6 +111,10 @@ if (keycloakUrl && clientSecret && adminSecret) {
   // AC4: DI Channels' notification rules, only with APP_URL_DI_CHANNELS and CHANNELS_ADMIN_SECRET_DI_CHANNELS.
   const channelsLink = channelsSettingsLink(process.env);
   if (channelsLink && 'skipped' in channelsLink) app.log.warn(`channels settings: ${channelsLink.skipped}; the page says DI Channels is not connected`);
+  // AN14 step 2: the applications the AI model page asks to list and check, only those with APP_URL_<CLIENT_ID> and
+  // MODEL_SECRET_<CLIENT_ID> (the same value as the application's own secret for the console's model requests).
+  const model = modelAppLinks(process.env, suite.clients.map((c) => c.clientId).filter((c) => !['di-identity', 'di-admin'].includes(c)));
+  for (const problem of model.skipped) app.log.warn(`AI model: ${problem}; that application is not asked`);
   adminRoutes(app, {
     issuer: config.oidcIssuer,
     clientId: 'di-admin',
@@ -125,6 +138,7 @@ if (keycloakUrl && clientSecret && adminSecret) {
     ...(modelLink && 'base' in modelLink ? { operatingModel: operatingModelClient(modelLink) } : {}),
     ...(channelsLink && 'base' in channelsLink ? { channelsSettings: channelsSettingsClient(channelsLink) } : {}),
     allowLocalProviders,
+    modelApps: model.links.map((link) => modelAppClient(link)),
   });
   app.log.info(`admin console: ${publicUrl}/admin`);
 } else {

@@ -4,7 +4,8 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, refusal, confirmBody, homeBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, modelBody, refusal, confirmBody, homeBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
+import { AUTHS, REASON_TEXT, checkBaseUrl, connectionProblems, isModel, stamp, type Auth, type Check, type Listing, type ModelAppClient, type ModelConnection } from './model-connection.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
@@ -37,6 +38,7 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const CHANGED_MEANWHILE = 'Someone changed the operating model meanwhile. Open the page again and repeat your change.';
+const MODEL_CHANGED_MEANWHILE = 'Someone changed the AI model connection meanwhile. Open the page again and repeat your change.';
 const CHANNELS_CHANGED_MEANWHILE = 'Someone changed the channel settings meanwhile. Open the page again and repeat your change.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -66,6 +68,11 @@ export interface AdminInput {
   now?: () => number;
   /** A console on localhost: an organization's provider may also be on localhost over http (AC1b.2). */
   allowLocalProviders?: boolean;
+  /**
+   * The applications the AI model page (AN14 step 2) asks to read the model list, to check a model and for their state,
+   * in the order they are tried; those with APP_URL_… and MODEL_SECRET_… (`modelAppLinks`). Empty: none is connected.
+   */
+  modelApps?: ModelAppClient[];
 }
 
 const random = () => randomBytes(32).toString('base64url');
@@ -301,7 +308,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       ? html(reply, 403, refusal(`This page is for people with the admin role of DI Admin Console (di-admin:admin) in ${org}. <a href="/admin/o/${org}">Back to the start page</a>.`, true))
       : html(reply, 404, refusal('No such organization.'));
 
-  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
+  const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'model' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
@@ -328,6 +335,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     }
     if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(found.session, org))));
     if (section === 'channels') return html(reply, 200, page(ctx, channelsBody(org, await channelsView(found.session, org))));
+    if (section === 'model') return html(reply, 200, page(ctx, modelBody(org, await modelView(found.session, org))));
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };
   app.get('/admin/o/:org/people', pageFor('people'));
@@ -338,6 +346,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   app.get('/admin/o/:org/connections', pageFor('connections'));
   app.get('/admin/o/:org/operating-model', pageFor('operating-model'));
   app.get('/admin/o/:org/channels', pageFor('channels'));
+  app.get('/admin/o/:org/model', pageFor('model'));
   app.get('/admin/o/:org/log', pageFor('log'));
 
   // --- operating model (AC3, docs/plan-admin-console-ac3.md) ---
@@ -547,6 +556,158 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (answer.refused === 422) return html(reply, 422, refusal(`DI Channels refused the settings: ${answer.problems.join('; ') || 'they are not valid'}.`));
     if (answer.refused === 403) return html(reply, 409, refusal('DI Channels does not let the console change these settings now.'));
     return html(reply, 502, refusal(`DI Channels did not take the change (HTTP ${answer.refused}).`));
+  });
+
+  // --- AI model (AN14 step 2, decision DS5, contract 0.40.0) ---
+  // The organization's own gateway or provider API: the admin gives the address and how the applications authenticate;
+  // an application lists the models (the protocol comes from that answer) and checks a chosen one. DI Identity keeps the
+  // connection and never a key (DS2), and never sends a request to the gateway itself.
+
+  const modelApps = input.modelApps ?? [];
+  const modelView = async (session: AdminSession, org: string): Promise<ModelView> => {
+    const connection = await input.store.modelConnection(org);
+    // Each application's own state, asked at once; one that does not answer only shows so.
+    const statuses = await Promise.all(modelApps.map(async (a) => ({ app: a.app, answer: await a.status(org) })));
+    return {
+      connection,
+      apps: statuses.map(({ app, answer }) => ('value' in answer ? { app, status: answer.value } : { app, unavailable: answer.unavailable })),
+      csrf: session.csrf,
+      allowLocal: Boolean(input.allowLocalProviders),
+    };
+  };
+  const person = (session: AdminSession) => ({ name: session.name.slice(0, 120) || session.sub, id: session.sub });
+  /** The connection read fresh, only when the form's `base` is still its `updated_at`. */
+  const modelBase = async (request: FastifyRequest, reply: FastifyReply, org: string): Promise<ModelConnection | null> => {
+    const connection = await input.store.modelConnection(org);
+    if (!connection) {
+      await html(reply, 404, refusal('This organization has no AI model connection. Open the page again.'));
+      return null;
+    }
+    if (String((request.body as Record<string, unknown>).base ?? '') !== connection.updated_at) {
+      await html(reply, 409, refusal(MODEL_CHANGED_MEANWHILE));
+      return null;
+    }
+    return connection;
+  };
+  /** A new `updated_at`: now, and later than the one it replaces (two changes within a second stay apart). */
+  const nextStamp = (previous: string | null) => {
+    const at = stamp(now());
+    return previous && at <= previous ? stamp(Date.parse(previous) + 1000) : at;
+  };
+  const saveModel = async (reply: FastifyReply, session: AdminSession, connection: ModelConnection, base: string | null, kind: string, what: string) => {
+    const problems = connectionProblems(connection);
+    if (problems.length) return html(reply, 422, refusal(`The connection would not be valid: ${problems.join('; ')}.`));
+    if (!(await input.store.saveModelConnection(connection, base))) return html(reply, 409, refusal(MODEL_CHANGED_MEANWHILE));
+    await record(session, connection.organization, kind, what);
+    return back(reply, connection.organization, 'model');
+  };
+  /** The first application that answers for real; one without a key for the gateway lets the next one try. */
+  const askApps = async <T extends Listing | Check>(ask: (a: ModelAppClient) => Promise<{ value: T } | { unavailable: string }>) => {
+    const notes: string[] = [];
+    let last: T | null = null;
+    for (const a of modelApps) {
+      const answer = await ask(a);
+      if (!('value' in answer)) {
+        notes.push(`${a.app}: ${answer.unavailable}`);
+        continue;
+      }
+      last = { ...answer.value, via: a.app };
+      if (answer.value.reason !== 'no_key') return { value: last, notes };
+      notes.push(`${a.app}: ${REASON_TEXT.no_key}`);
+    }
+    return { value: last, notes };
+  };
+  const NO_APP = 'No application of the suite is connected to this page yet: an application answers here once APP_URL_<CLIENT_ID> and MODEL_SECRET_<CLIENT_ID> are set for it (DI Definition first).';
+
+  app.post('/admin/o/:org/model/address', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const checked = checkBaseUrl(String(body.base_url ?? ''), Boolean(input.allowLocalProviders));
+    if ('problem' in checked) return html(reply, 400, refusal(checked.problem));
+    const auth = String(body.auth ?? '') as Auth;
+    if (!AUTHS.includes(auth)) return html(reply, 400, refusal('Choose how the applications authenticate at the gateway.'));
+    const current = await input.store.modelConnection(org);
+    const base = current?.updated_at ?? null;
+    if (String(body.base ?? '') !== (base ?? '')) return html(reply, 409, refusal(MODEL_CHANGED_MEANWHILE));
+    if (current && current.base_url === checked.url && current.auth === auth) return back(reply, org, 'model');
+    // Another gateway: what was read and chosen there no longer says anything; the same gateway keeps it.
+    const same = current?.base_url === checked.url;
+    const next: ModelConnection = {
+      organization: org, base_url: checked.url, auth,
+      protocol: same ? current.protocol : null,
+      default_model: same ? current.default_model : null,
+      fast_model: same ? current.fast_model : null,
+      ...(same && current.listing ? { listing: current.listing } : {}),
+      ...(same && current.checks ? { checks: current.checks } : {}),
+      updated_at: nextStamp(base), updated_by: person(session),
+    };
+    const what = current ? `${same ? 'authentication' : 'address'} changed: ${checked.url}, ${auth}` : `connected: ${checked.url}, ${auth}`;
+    return saveModel(reply, session, next, base, 'model_connection_changed', what);
+  });
+
+  app.post('/admin/o/:org/model/list', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const connection = await modelBase(request, reply, org);
+    if (!connection) return reply;
+    if (!modelApps.length) return html(reply, 409, refusal(NO_APP));
+    const { value, notes } = await askApps((a) => a.list(org));
+    if (!value) return html(reply, 502, refusal(`No application could read the model list: ${notes.join('; ')}.`));
+    await input.store.setModelListing(org, value);
+    await record(session, org, 'model_listed', value.outcome === 'listed' ? `${value.models.length} models, ${value.protocol}, via ${value.via}` : `failed (${value.reason}), via ${value.via}`);
+    return back(reply, org, 'model');
+  });
+
+  app.post('/admin/o/:org/model/models', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const connection = await modelBase(request, reply, org);
+    if (!connection) return reply;
+    const listing = connection.listing;
+    if (listing?.outcome !== 'listed') return html(reply, 409, refusal('Read the model list first: the models are chosen from it.'));
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const chosen = String(body.default_model ?? '');
+    const fast = String(body.fast_model ?? '');
+    if (!isModel(chosen) || !listing.models.includes(chosen)) return html(reply, 400, refusal('Choose the default model from the list.'));
+    if (fast && (!isModel(fast) || !listing.models.includes(fast))) return html(reply, 400, refusal('Choose the fast model from the list, or none.'));
+    if (fast === chosen) return html(reply, 400, refusal('The fast model is another model than the default one; leave it empty to use the default for everything.'));
+    const next: ModelConnection = { ...connection, protocol: listing.protocol, default_model: chosen, fast_model: fast || null, updated_at: nextStamp(connection.updated_at), updated_by: person(session) };
+    if (next.default_model === connection.default_model && next.fast_model === connection.fast_model && next.protocol === connection.protocol) return back(reply, org, 'model');
+    return saveModel(reply, session, next, connection.updated_at, 'model_models_chosen', `default ${chosen}${fast ? `, fast ${fast}` : ', no fast model'}`);
+  });
+
+  app.post('/admin/o/:org/model/check', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const connection = await modelBase(request, reply, org);
+    if (!connection) return reply;
+    const which = String((request.body as Record<string, unknown>).which ?? '');
+    const model = which === 'default' ? connection.default_model : which === 'fast' ? connection.fast_model : null;
+    if (!model) return html(reply, 400, refusal('Choose the model first.'));
+    if (!modelApps.length) return html(reply, 409, refusal(NO_APP));
+    const by = person(session);
+    const { value, notes } = await askApps((a) => a.check(org, { model, by }));
+    if (!value) return html(reply, 502, refusal(`No application could check the model: ${notes.join('; ')}.`));
+    if (value.model !== model) return html(reply, 502, refusal(`${value.via} answered for another model.`));
+    await input.store.setModelCheck(org, { ...value, by });
+    await record(session, org, 'model_checked', `${which} ${model}: ${value.outcome}${value.reason ? ` (${value.reason})` : ''}, via ${value.via}`);
+    return back(reply, org, 'model');
+  });
+
+  app.post('/admin/o/:org/model/remove', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const connection = await modelBase(request, reply, org);
+    if (!connection) return reply;
+    if (!(await input.store.removeModelConnection(org))) return html(reply, 409, refusal(MODEL_CHANGED_MEANWHILE));
+    await record(session, org, 'model_connection_removed', connection.base_url);
+    return back(reply, org, 'model');
   });
 
   // --- changes ---
@@ -797,7 +958,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   // A GET of the address a destructive form posts to shows what goes and what follows, with the same form behind a red
   // button. It changes nothing; the POST keeps every check of its own and still works without this page.
 
-  type Section = 'people' | 'invitations' | 'sign-in' | 'agents' | 'operating-model';
+  type Section = 'people' | 'invitations' | 'sign-in' | 'agents' | 'operating-model' | 'model';
   const confirmFor = (section: Section, build: (org: string, session: AdminSession, request: FastifyRequest) => Promise<Confirmation | { status: number; message: string }>) =>
     async (request: FastifyRequest, reply: FastifyReply) => {
       const found = await sessionOf(request);
@@ -895,6 +1056,20 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       effects: ['Decisions of this type follow the default rule again.', 'DI Decision notes the change with your name.'],
       action: `/admin/o/${org}/operating-model/remove`, fields: { type, base: model.updated_at ?? '' },
       button: 'Remove the rule', cancel: `/admin/o/${org}/operating-model`,
+    };
+  }));
+
+  app.get('/admin/o/:org/model/remove', confirmFor('model', async (org) => {
+    const connection = await input.store.modelConnection(org);
+    if (!connection) return { status: 404, message: 'This organization has no AI model connection.' };
+    return {
+      question: `Remove the AI model connection of ${org}?`,
+      effects: [
+        `The applications stop using ${connection.base_url}${connection.default_model ? ` and ${connection.default_model}` : ''} at their next reading (within minutes).`,
+        'Each application then takes its own environment variables again, or turns its AI off without them.',
+      ],
+      action: `/admin/o/${org}/model/remove`, fields: { base: connection.updated_at },
+      button: 'Remove the connection', cancel: `/admin/o/${org}/model`,
     };
   }));
 }
