@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appUrlVariable, safeBaseUrl, suiteApplications } from '../src/admin/apps.ts';
-import { loadSuite } from '../src/keycloak/configure.ts';
+import { loadSuite, modelClientProblems } from '../src/keycloak/configure.ts';
 
 // The Applications page's catalogue (AC2 step 1, docs/plan-admin-console-ac2.md), built at start from suite.json and
 // the environment.
@@ -39,6 +39,8 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.deepEqual(byId['di-quality']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:applications-reader', 'di-definition:items-reader']);
   assert.deepEqual(byId['di-definition']!.readBy.map((c) => `${c.client}:${c.role}`), ['di-quality:items-reader']);
   assert.deepEqual(byId['di-definition']!.roles, ['viewer', 'editor', 'admin'], 'items-reader is for service accounts only');
+  assert.equal(byId['di-definition']!.modelClient, 'di-definition-model', 'DI Definition calls a model gateway with a token of its own client');
+  assert.equal(byId['di-release']!.modelClient, undefined);
   for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control', 'sprintdeck', 'di-quality']) {
     assert.ok(byId[app]!.reads.some((c) => c.target === 'di-identity' && c.role === 'applications-reader'), `${app} may read the applications list`);
   }
@@ -63,4 +65,22 @@ test('a connection between two products shows on both', () => {
   const byId = Object.fromEntries(suiteApplications(suite, {}).map((a) => [a.clientId, a]));
   assert.equal(byId['di-channels']!.reads[0]!.targetName, 'DI Definition');
   assert.equal(byId['di-definition']!.readBy[0]!.clientName, 'DI Channels');
+});
+
+test('a model gateway client never gets a role and belongs to one product client', () => {
+  const suite = loadSuite();
+  assert.deepEqual(modelClientProblems(suite), []);
+  const bad = {
+    ...suite,
+    modelClients: [
+      { clientId: 'di-definition-model', name: 'x', app: 'di-definition' },
+      { clientId: 'di-release', name: 'x', app: 'di-release' },
+      { clientId: 'x-model', name: 'x', app: 'nobody' },
+    ],
+    serviceRoles: [...(suite.serviceRoles ?? []), { client: 'di-definition-model', roles: ['di-decision:decisions-reader'] }],
+  };
+  const problems = modelClientProblems(bad);
+  assert.ok(problems.some((p) => /di-definition-model: it must not get service roles/.test(p)));
+  assert.ok(problems.some((p) => /di-release: the client id is already/.test(p)));
+  assert.ok(problems.some((p) => /x-model: nobody is not a product client/.test(p)));
 });
