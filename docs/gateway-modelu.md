@@ -28,7 +28,7 @@ dostawcy. Token to JWT wydany przez DI Identity klientowi modelu tej aplikacji (
 | nagłówek | `alg` = `RS256`, `typ` = `JWT`, `kid` = identyfikator klucza z JWKS |
 | `iss` | `https://<adres DI Identity>/realms/suite`, na serwerze z di-deploy `https://${ID_DOMAIN}/realms/suite` |
 | `aud` | `di-model-gateway` (napis, nie lista) |
-| `azp` | klient modelu aplikacji: `di-definition-model` (DI Definition), `di-channels-model` (DI Channels) albo `di-quality-model` (`qa --assist`; token wydaje DI Quality, a do gatewaya wysyła go polecenie `qa` z komputera osoby albo z CI) |
+| `azp` | klient modelu aplikacji: `di-definition-model` (DI Definition), `di-channels-model` (DI Channels), `di-quality-model` (`qa --assist`; token wydaje DI Quality, a do gatewaya wysyła go polecenie `qa` z komputera osoby albo z CI) albo `di-decision-model` (drugi przegląd DI Decision; token wydaje odbiornik pdi, a do gatewaya wysyła go przebieg fazy fabryki agentów) |
 | `sub` | identyfikator konta usługowego tego klienta, stały w jednej instalacji suity |
 | `typ` | `Bearer` |
 | `iat`, `exp` | token ważny 300 s; aplikacja bierze nowy na 30 s przed końcem |
@@ -45,7 +45,7 @@ nigdy nie trafia do gatewaya.
 | wydawca (issuer) | `https://<adres DI Identity>/realms/suite` |
 | klucze (JWKS) | `https://<adres DI Identity>/realms/suite/protocol/openid-connect/certs` (także w `jwks_uri` dokumentu `/.well-known/openid-configuration` tego wydawcy) |
 | odbiorca (audience) | `di-model-gateway` |
-| dozwolone `azp` | aplikacje, które gateway ma obsługiwać: `di-definition-model`, `di-channels-model`, `di-quality-model` |
+| dozwolone `azp` | aplikacje, które gateway ma obsługiwać: `di-definition-model`, `di-channels-model`, `di-quality-model`, `di-decision-model` |
 | algorytm | tylko `RS256` |
 | tolerancja zegara | najwyżej 60 s (przykład: 30 s) |
 | czas trzymania kluczy | najwyżej 10 minut, odświeżanie w tle |

@@ -568,9 +568,9 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     // The same token reads the organization's model connection from this service (AN14 step 2, contract 0.40.0).
     const ofIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-definition'], fetchJwks: discoveryJwks(issuer) }).verify(String(definition.body.access_token));
     assert.deepEqual([...ofIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
-    // At an organization's model gateway DI Definition and DI Channels show a token of their own model client (AN14): no
+    // At an organization's model gateway DI Definition, DI Channels, DI Quality (for qa) and DI Decision (for the second review) show a token of their own model client (AN14): no
     // role in any suite service, no person claim, audience di-model-gateway only, so no suite service accepts it.
-    for (const model of ['di-definition-model', 'di-channels-model', 'di-quality-model']) {
+    for (const model of ['di-definition-model', 'di-channels-model', 'di-quality-model', 'di-decision-model']) {
       const gateway = await tokenRequest({ grant_type: 'client_credentials', client_id: model, client_secret: await secretOf(model) });
       assert.equal(gateway.status, 200, model);
       const gatewayClaims = JSON.parse(Buffer.from(String(gateway.body.access_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
@@ -598,6 +598,11 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     // ... and the organization's model connection from this service, for qa --assist (AN14).
     const qualityAtIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-quality'], fetchJwks: discoveryJwks(issuer) }).verify(String(quality.body.access_token));
     assert.deepEqual([...qualityAtIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
+    // DI Decision reads it too and hands it to the agent factory's second review (AN14).
+    const decisionService = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-decision', client_secret: await secretOf('di-decision') });
+    assert.equal(decisionService.status, 200);
+    const decisionAtIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-decision'], fetchJwks: discoveryJwks(issuer) }).verify(String(decisionService.body.access_token));
+    assert.deepEqual([...decisionAtIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
     const app = buildApp({ version: 't', verifier, eventsSecret: 'x'.repeat(32), vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
     const emailClients = suite.clients.filter((c) => c.email).map((c) => c.clientId);
     assert.ok(emailClients.includes('di-channels'));
