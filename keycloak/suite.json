@@ -167,6 +167,12 @@
       "name": "DI Quality at the model gateway",
       "app": "di-quality",
       "why": "AN14, qa --assist after DI Channels: the qa command has no secret of its own, so DI Quality hands it a short-lived token of this client together with the organization's model connection, and qa shows it to the gateway. No role, no person claim, audience di-model-gateway only: at the gateway it is good for a model call and nowhere in the suite."
+    },
+    {
+      "clientId": "di-decision-model",
+      "name": "DI Decision at the model gateway",
+      "app": "di-decision",
+      "why": "AN14, DI Decision's second review after qa --assist: the agent factory's phase run has no secret of its own for the gateway, so DI Decision's receiver hands it a short-lived token of this client together with the organization's model connection, and the second review shows it to the gateway. No role, no person claim, audience di-model-gateway only: at the gateway it is good for a model call and nowhere in the suite."
     }
   ],
   "identityProviders": [
@@ -262,6 +268,13 @@
         "di-identity:model-connection-reader"
       ],
       "why": "reads the organization's model connection (address, authentication, chosen models; never a key) and passes it to the qa command for qa scenario draft --assist, the third application of AN14 (contract 0.40.1, decision DS5)"
+    },
+    {
+      "client": "di-decision",
+      "roles": [
+        "di-identity:model-connection-reader"
+      ],
+      "why": "reads the organization's model connection (address, authentication, chosen models; never a key) and passes it to the agent factory's second review of requirements and architecture, the fourth application of AN14 (contract 0.40.1, decision DS5)"
     }
   ],
   "identityServiceAccount": {
