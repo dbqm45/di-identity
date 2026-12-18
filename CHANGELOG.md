@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.49] - 2026-12-18
+
+### Added
+
+- **keycloak:** give DI Decision a model gateway client (#62)
+
 ## [0.1.48] - 2026-12-18
 
 ### Added
