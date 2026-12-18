@@ -269,8 +269,11 @@ aplikacje suity używają w tej organizacji — własny gateway organizacji albo
 - Inny adres czyści protokół, listę i wybrane modele. Każda zmiana z `base` = `updated_at` (równoległa zmiana to 409);
   do Change log trafiają `model_connection_changed`, `model_listed`, `model_models_chosen`, `model_checked`,
   `model_connection_removed`. Usunięcie pyta najpierw; aplikacje wracają wtedy do własnych ustawień.
-- Krok 3 zaczyna od DI Definition: dopóki aplikacja nie ma tych tras, strona zapisuje adres, a odczyt listy mówi, że
-  nie ma połączonej aplikacji.
+- Krok 3: trasy ma DI Definition (od 0.1.93); dopóki żadna aplikacja ich nie ma, strona zapisuje adres, a odczyt
+  listy mówi, że nie ma połączonej aplikacji.
+- Krok 4: jak gateway organizacji ma przyjmować token suity (wydawca, JWKS, odbiorca `di-model-gateway`, `azp`,
+  czas trzymania kluczy, ograniczenie bez organizacji w tokenie) i sprawdzony przykład dla Envoy:
+  [`docs/gateway-modelu.md`](docs/gateway-modelu.md).
 
 ### Strona logowania bez hasła (DI1)
 
