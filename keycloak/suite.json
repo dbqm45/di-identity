@@ -149,6 +149,14 @@
       "why": "`tf login` of DI Agent Factory (dbqm45/tf, S4): the device authorization grant (RFC 8628) with PKCE S256, so it works over SSH and needs no local web server. The token is for DI Decision only (pdi's read API and MCP); pdi accepts a person's token from this client as from di-decision-mcp. No secret, no email (DI3)."
     }
   ],
+  "modelClients": [
+    {
+      "clientId": "di-definition-model",
+      "name": "DI Definition at the model gateway",
+      "app": "di-definition",
+      "why": "AN14 step 3 (contract 0.40.0, decision DS5): with authentication suite_token, DI Definition shows its organization's model gateway a token of this client instead of its own service token, which carries roles in DI Decision and DI Identity and must not leave the suite. No role, no person claim, audience di-model-gateway only; the gateway checks it with the suite's JWKS and azp."
+    }
+  ],
   "identityProviders": [
     {
       "alias": "google",

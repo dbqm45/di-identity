@@ -361,6 +361,7 @@ export function appsBody(
     const connections = [
       ...a.reads.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
       ...a.readBy.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
+      ...(a.modelClient ? [`<li>${escape(a.name)} shows the organization's model gateway a token of <code>${escape(a.modelClient)}</code>, which has no role in the suite (AI model page).</li>`] : []),
     ];
     return `<section class="app" data-app="${escape(a.clientId)}" data-on="${isOn}"><h2>${escape(a.name)} <span class="muted">${escape(a.clientId)}</span></h2>
 <div class="toggle">${toggle}</div>${needs}

@@ -6,7 +6,8 @@ import type { SuiteConfig } from './configure.ts';
  * The client secrets Keycloak generated for the suite's product clients, written into an env file so the applications
  * (and `sdlc up` in pdi) read them from there instead of someone copying each one from the admin console.
  *
- * One variable per client, `SUITE_CLIENT_SECRET_<CLIENT ID>` (e.g. SUITE_CLIENT_SECRET_DI_CHANNELS). The file is merged,
+ * One variable per client, `SUITE_CLIENT_SECRET_<CLIENT ID>` (e.g. SUITE_CLIENT_SECRET_DI_CHANNELS), the model gateway
+ * clients included (SUITE_CLIENT_SECRET_DI_DEFINITION_MODEL). The file is merged,
  * not replaced: these lines are set, every other line stays as it was. It is written with mode 0600 and atomically
  * (a temporary file renamed over it). The values are never printed.
  */
@@ -14,7 +15,7 @@ export const secretVariable = (clientId: string): string => `SUITE_CLIENT_SECRET
 
 export async function clientSecrets(admin: Admin, suite: SuiteConfig): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  for (const c of suite.clients) {
+  for (const c of [...suite.clients, ...(suite.modelClients ?? [])]) {
     const found = await admin.call<{ id: string }[]>('GET', `/${suite.realm}/clients?clientId=${encodeURIComponent(c.clientId)}`);
     const id = found[0]?.id;
     if (!id) throw new Error(`client ${c.clientId} does not exist in realm ${suite.realm}: run configure first`);

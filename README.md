@@ -12,6 +12,7 @@ produktów jako role klientów i agenci jako osobne podmioty z właścicielem (D
 |---|---|---|
 | Stan realmu | `keycloak/suite.json` | aplikacje suity (klienci OIDC) z rolami, które dostają e-mail (DI3), czas życia tokenów osoby (5 min) i agenta (10 min), dostawcy tożsamości |
 | Klienci publiczni | `keycloak/suite.json` (`publicClients`) | narzędzia logujące osobę na jej komputerze, bez sekretu, z PKCE: `di-decision-mcp` dla zdalnego serwera MCP pdi (Claude Code, port zwrotny 33418); token tylko z rolami i odbiorcą `di-decision`, bez e-maila; jedyny zakres opcjonalny to `offline_access` (klienci MCP o niego proszą), z sesją offline do 24 h bez użycia i najwyżej 14 dni; zamiast dynamicznej rejestracji klientów; `di-quality-cli` dla polecenia `qa login` DI Quality: kod urządzenia wpisywany w przeglądarce (RFC 8628, działa też przez SSH), bez przekierowania, token tylko z rolami i odbiorcą `di-quality`, bez e-maila i bez `offline_access` (logowanie trwa tyle, co sesja realmu); `di-agent-factory-cli` dla polecenia `tf login` DI Agent Factory: kod urządzenia jak wyżej, token tylko z rolami i odbiorcą `di-decision` (API do odczytu i MCP pdi), bez e-maila, z `offline_access` i sesją offline jak `di-decision-mcp` (24 h bez użycia, najwyżej 14 dni) |
+| Klienci gatewaya modelu | `keycloak/suite.json` (`modelClients`) | token, który aplikacja pokazuje gatewayowi modelu organizacji (AN14, uwierzytelnienie „token suity”): `di-definition-model` dla DI Definition; konto usługowe bez żadnej roli (rolę dodaną ręcznie `configure` usuwa), bez pełnego zakresu, tylko zakres `basic` (bez adresu serwera z `service_account`), odbiorca wyłącznie `di-model-gateway`, więc żadna usługa suity go nie przyjmie; sekret jak pozostałe w `npm run identity -- secrets` (`SUITE_CLIENT_SECRET_DI_DEFINITION_MODEL`) |
 | Konfiguracja | `src/keycloak/configure.ts` | doprowadza Keycloak do stanu z `suite.json`; można uruchamiać wielokrotnie; nie usuwa organizacji, osób ani agentów |
 | Agenci i organizacje | `src/keycloak/agents.ts` | organizacja z domeną; agent: klient `agent-<persona>-<organizacja>` z kontem usługowym, właścicielem, celem, datą przeglądu (90 dni), `private_key_jwt`, rolami (nigdy `admin`); wyłączenie agenta i wszystkich agentów organizacji (AN6) |
 | Osoby | `src/keycloak/people.ts` | dodanie osoby do organizacji i nadanie albo odebranie roli w produkcie (po e-mailu, nazwie użytkownika albo `sub`); odmawia dla agentów |
@@ -252,7 +253,9 @@ aplikacje suity używają w tej organizacji — własny gateway organizacji albo
 
 - Administrator konsoli podaje adres (https; http tylko na localhost, gdy konsola sama działa lokalnie; bez `/v1`,
   bez użytkownika, hasła i zapytania) i sposób uwierzytelnienia: token suity (gateway sprawdza token konta usługowego
-  aplikacji kluczami JWKS suity) albo klucz w każdej aplikacji.
+  aplikacji kluczami JWKS suity) albo klucz w każdej aplikacji. Token suity to token osobnego klienta aplikacji z
+  `modelClients` (np. `di-definition-model`): bez ról, z odbiorcą `di-model-gateway`; gateway sprawdza podpis, `iss`,
+  `aud` i `azp`. Własny token usługowy aplikacji (z rolami w innych usługach suity) nigdy nie trafia do gatewaya.
 - „Read the model list” i „Check the model” robi aplikacja, nie DI Identity: konto usługowe `di-identity` ma role
   administracyjne realmu, więc jego token nigdy nie wychodzi poza suitę, a usługa tożsamości nie łączy się z żadnym
   adresem podanym przez organizację. Konsola pyta po kolei aplikacje z `APP_URL_<CLIENT_ID>` i
@@ -266,8 +269,8 @@ aplikacje suity używają w tej organizacji — własny gateway organizacji albo
 - Inny adres czyści protokół, listę i wybrane modele. Każda zmiana z `base` = `updated_at` (równoległa zmiana to 409);
   do Change log trafiają `model_connection_changed`, `model_listed`, `model_models_chosen`, `model_checked`,
   `model_connection_removed`. Usunięcie pyta najpierw; aplikacje wracają wtedy do własnych ustawień.
-- Dziś żadna aplikacja nie ma jeszcze tych tras (krok 3 zaczyna od DI Definition), więc strona zapisuje adres, a odczyt
-  listy mówi, że nie ma połączonej aplikacji.
+- Krok 3 zaczyna od DI Definition: dopóki aplikacja nie ma tych tras, strona zapisuje adres, a odczyt listy mówi, że
+  nie ma połączonej aplikacji.
 
 ### Strona logowania bez hasła (DI1)
 

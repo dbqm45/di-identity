@@ -8,7 +8,7 @@ import { memoryEventStore } from '../src/events/store.ts';
 import { loadVocabulary } from '../src/events/envelope.ts';
 import { peopleRoutes } from '../src/people-api.ts';
 import { createAgent, createOrganization, disableOrganizationAgents, listAgents, organizationByAlias, setAgentEnabled } from '../src/keycloak/agents.ts';
-import { configure, loadSuite, BROWSER_FLOW, CREATE_ONLY_FLOW } from '../src/keycloak/configure.ts';
+import { configure, loadSuite, BROWSER_FLOW, CREATE_ONLY_FLOW, MODEL_GATEWAY_AUDIENCE } from '../src/keycloak/configure.ts';
 import { getOrgProvider, removeOrgProvider, SAML_PROFILE, setOrgProvider, setOrgSamlProvider } from '../src/keycloak/org-provider.ts';
 import { addMember, grantRole, lookupByEmail, lookupBySub, revokeRole } from '../src/keycloak/people.ts';
 import { clientSecrets, secretVariable } from '../src/keycloak/secrets.ts';
@@ -533,9 +533,9 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
   });
 
   await t.test('DI Channels finds the person by verified e-mail through the di-identity API', async () => {
-    // The secrets as `npm run identity -- secrets` writes them: one per product client.
+    // The secrets as `npm run identity -- secrets` writes them: one per product client and per model gateway client.
     const secrets = await clientSecrets(admin, suite);
-    assert.equal(secrets.size, suite.clients.length);
+    assert.equal(secrets.size, suite.clients.length + (suite.modelClients ?? []).length);
     const secretOf = async (clientId: string) => secrets.get(secretVariable(clientId))!;
     // di-identity reads users with its own service account (view-users, query-users from configure).
     const service = keycloakServiceAdmin({ url: url!, realm: suite.realm, clientId: 'di-identity', clientSecret: await secretOf('di-identity') });
@@ -567,6 +567,24 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     // The same token reads the organization's model connection from this service (AN14 step 2, contract 0.40.0).
     const ofIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-definition'], fetchJwks: discoveryJwks(issuer) }).verify(String(definition.body.access_token));
     assert.deepEqual([...ofIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
+    // At an organization's model gateway DI Definition shows a token of its own model client (AN14 step 3): no role in any
+    // suite service, no person claim, audience di-model-gateway only, so no suite service accepts it.
+    const gateway = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-definition-model', client_secret: await secretOf('di-definition-model') });
+    assert.equal(gateway.status, 200);
+    const gatewayClaims = JSON.parse(Buffer.from(String(gateway.body.access_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
+    assert.equal(gatewayClaims.aud, MODEL_GATEWAY_AUDIENCE);
+    assert.equal(gatewayClaims.azp, 'di-definition-model');
+    for (const claim of ['resource_access', 'realm_access', 'organization', 'kind', 'owner', 'email', 'name', 'preferred_username', 'clientHost', 'clientAddress']) assert.equal(gatewayClaims[claim], undefined, claim);
+    for (const audience of ['di-identity', 'di-decision', 'di-definition']) {
+      await assert.rejects(createVerifier({ issuer, audience, serviceClients: ['di-definition-model'], fetchJwks: discoveryJwks(issuer) }).verify(String(gateway.body.access_token)), audience);
+    }
+    // A role someone gave its service account by hand is gone after the next configure.
+    const [modelClient] = await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=di-definition-model`);
+    const sa = await admin.call<{ id: string }>('GET', `${R}/clients/${modelClient!.id}/service-account-user`);
+    const [decision] = await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=di-decision`);
+    await admin.call('POST', `${R}/users/${sa.id}/role-mappings/clients/${decision!.id}`, [await admin.call('GET', `${R}/clients/${decision!.id}/roles/decisions-reader`)]);
+    await configure(admin, suite, {});
+    assert.deepEqual(await admin.call('GET', `${R}/users/${sa.id}/role-mappings/clients/${decision!.id}`), []);
     // DI Quality reads a story's acceptance criteria from DI Definition with its own service token (role
     // di-definition:items-reader, step Q4 of the DI Quality service plan).
     const quality = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-quality', client_secret: await secretOf('di-quality') });

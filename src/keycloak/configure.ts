@@ -14,6 +14,9 @@ import { AdminError, type Admin } from './admin.ts';
  *   `email: true` (DI3), also removed from the realm defaults so a new client never gets it by accident;
  * - public clients for tools that sign people in on their own machine (the MCP client of DI Decision): PKCE, no
  *   secret, no service account, never `email`; their tokens carry only the roles and audience of one product client;
+ * - model gateway clients (AN14): one confidential client per application that calls an organization's model gateway
+ *   with a suite token; a service account without any role and the audience `di-model-gateway` only, so the token the
+ *   gateway receives opens nothing in the suite;
  * - Google as identity provider when its client id and secret are in the environment (DI2);
  * - with Google, the browser flow `suite browser`: e-mail first, then Google; no password page (DI1);
  * - the suite's sign-in theme `loginTheme` (keycloak/themes/, in the image of keycloak/Dockerfile); a Keycloak without
@@ -53,6 +56,43 @@ export interface SuitePublicClient {
   why?: string;
 }
 
+/**
+ * The suite token an application sends to an organization's model gateway (AN14, contract 0.40.0, auth `suite_token`).
+ * The gateway is the organization's, outside the suite: the application's own service token has roles in other suite
+ * services, so it never goes there. This client's token has no role, no person claim and only the audience
+ * MODEL_GATEWAY_AUDIENCE; the gateway checks it with the suite's keys and `azp`.
+ */
+export interface SuiteModelClient {
+  clientId: string;
+  name: string;
+  /** The product client that uses it; its secret goes only to that application. */
+  app: string;
+  why?: string;
+}
+
+/** The only audience of a model gateway client's token. */
+export const MODEL_GATEWAY_AUDIENCE = 'di-model-gateway';
+/**
+ * Scopes of a model gateway client: only `basic` (`sub`; `azp` names the client anyway). Not `service_account`, whose
+ * `clientHost`/`clientAddress` would tell the gateway the suite server's address; no roles, no profile, no suite claims.
+ */
+const MODEL_CLIENT_SCOPES = ['basic'];
+
+/** What makes the model gateway clients unsafe or inconsistent; empty when they are fine. */
+export function modelClientProblems(suite: SuiteConfig): string[] {
+  const problems: string[] = [];
+  const products = new Set(suite.clients.map((c) => c.clientId));
+  const taken = new Set([...products, ...(suite.publicClients ?? []).map((c) => c.clientId)]);
+  for (const m of suite.modelClients ?? []) {
+    if (taken.has(m.clientId)) problems.push(`model client ${m.clientId}: the client id is already a product or public client`);
+    taken.add(m.clientId);
+    if (!products.has(m.app)) problems.push(`model client ${m.clientId}: ${m.app} is not a product client`);
+    if ((suite.serviceRoles ?? []).some((s) => s.client === m.clientId)) problems.push(`model client ${m.clientId}: it must not get service roles (its token goes outside the suite)`);
+    if (suite.identityServiceAccount?.client === m.clientId) problems.push(`model client ${m.clientId}: it must not get realm-management roles`);
+  }
+  return problems;
+}
+
 export interface SuiteConfig {
   realm: string;
   displayName: string;
@@ -62,6 +102,8 @@ export interface SuiteConfig {
   agentTokenSeconds: number;
   clients: SuiteClient[];
   publicClients?: SuitePublicClient[];
+  /** Clients whose tokens applications send to an organization's model gateway (AN14); never with a role. */
+  modelClients?: SuiteModelClient[];
   identityProviders: { alias: string; providerId: string; displayName: string; clientIdEnv: string; clientSecretEnv: string }[];
   /** Roles of other clients given to a client's service account (ADR 17 §2.4), e.g. di-channels → di-identity:people-reader. */
   serviceRoles?: { client: string; roles: string[]; why?: string }[];
@@ -147,6 +189,8 @@ export const redirectsFor = (clientId: string, env: NodeJS.ProcessEnv): string[]
 
 export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = () => {}): Promise<void> {
   const R = `/${suite.realm}`;
+  const problems = modelClientProblems(suite);
+  if (problems.length) throw new Error(problems.join('; '));
 
   // Realm.
   const realmSettings = {
@@ -348,6 +392,55 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     const offline = c.offlineSession ? `offline_access for ${c.offlineSession.idleSeconds / 3600} h idle, ${c.offlineSession.maxSeconds / 86400} days at most` : 'no offline_access';
     const flow = c.deviceGrant ? (redirects.length ? 'PKCE and device code' : 'device code') : 'PKCE';
     log(`public client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.audience}, ${flow}, no email, ${offline})`);
+  }
+
+  // Model gateway clients (AN14): confidential, client credentials only, no full scope, no role on the service account
+  // (any found is removed: the token leaves the suite), audience MODEL_GATEWAY_AUDIENCE only.
+  for (const c of suite.modelClients ?? []) {
+    const body = {
+      clientId: c.clientId,
+      name: c.name,
+      enabled: true,
+      protocol: 'openid-connect',
+      publicClient: false,
+      clientAuthenticatorType: 'client-secret',
+      standardFlowEnabled: false,
+      implicitFlowEnabled: false,
+      directAccessGrantsEnabled: false,
+      serviceAccountsEnabled: true,
+      fullScopeAllowed: false,
+      redirectUris: [],
+      webOrigins: [],
+      attributes: { 'oauth2.device.authorization.grant.enabled': 'false', 'post.logout.redirect.uris': '' },
+    };
+    const found = await admin.call<Named[]>('GET', `${R}/clients?clientId=${encodeURIComponent(c.clientId)}`);
+    let id = found[0]?.id;
+    if (id) await admin.call('PUT', `${R}/clients/${id}`, { ...body, id });
+    else id = await admin.create(`${R}/clients`, body);
+
+    const mappers = await admin.call<Named[]>('GET', `${R}/clients/${id}/protocol-mappers/models`);
+    const audience = mapper('audience', 'oidc-audience-mapper', { 'included.custom.audience': MODEL_GATEWAY_AUDIENCE, 'access.token.claim': 'true', 'introspection.token.claim': 'true' });
+    for (const m of mappers) if (m.name !== 'audience') await admin.call('DELETE', `${R}/clients/${id}/protocol-mappers/models/${m.id}`);
+    const old = mappers.find((m) => m.name === 'audience');
+    if (old) await admin.call('PUT', `${R}/clients/${id}/protocol-mappers/models/${old.id}`, { ...audience, id: old.id });
+    else await admin.call('POST', `${R}/clients/${id}/protocol-mappers/models`, audience);
+
+    const want = new Set(MODEL_CLIENT_SCOPES);
+    const have = await admin.call<Named[]>('GET', `${R}/clients/${id}/default-client-scopes`);
+    for (const s of have) if (!want.has(s.name ?? '')) await admin.call('DELETE', `${R}/clients/${id}/default-client-scopes/${s.id}`);
+    for (const name of want) {
+      const sid = scopeIds.get(name);
+      if (!sid) throw new Error(`client scope ${name} does not exist in realm ${suite.realm}`);
+      if (!have.some((s) => s.name === name)) await admin.call('PUT', `${R}/clients/${id}/default-client-scopes/${sid}`);
+    }
+    for (const s of await admin.call<Named[]>('GET', `${R}/clients/${id}/optional-client-scopes`)) await admin.call('DELETE', `${R}/clients/${id}/optional-client-scopes/${s.id}`);
+
+    const sa = await admin.call<Named>('GET', `${R}/clients/${id}/service-account-user`);
+    const mappings = await admin.call<{ clientMappings?: Record<string, { id: string; mappings?: { id: string; name: string }[] }> }>('GET', `${R}/users/${sa.id}/role-mappings`);
+    for (const m of Object.values(mappings.clientMappings ?? {})) {
+      if (m.mappings?.length) await admin.call('DELETE', `${R}/users/${sa.id}/role-mappings/clients/${m.id}`, m.mappings);
+    }
+    log(`model client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.app} at a model gateway, audience ${MODEL_GATEWAY_AUDIENCE}, no roles)`);
   }
 
   // Identity providers (Google first, DI2); skipped until the client id and secret are set.

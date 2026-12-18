@@ -33,6 +33,8 @@ export interface Application {
   roles: string[];
   /** Public clients that sign people in for this application (their tokens carry only its roles). */
   alsoVia: { clientId: string; name: string; description: string }[];
+  /** The client whose token the application shows an organization's model gateway (AN14), if it has one. */
+  modelClient?: string;
   settings: SettingsLink;
   /** The application's own address for the console's app switcher: its APP_URL_… when it has a web page there, else null. */
   url: string | null;
@@ -120,6 +122,7 @@ export function suiteApplications(suite: SuiteConfig, env: NodeJS.ProcessEnv, se
       description: c.description ?? '',
       roles: [...c.roles],
       alsoVia: (suite.publicClients ?? []).filter((p) => p.audience === c.clientId).map((p) => ({ clientId: p.clientId, name: p.name, description: p.description ?? '' })),
+      ...((suite.modelClients ?? []).find((m) => m.app === c.clientId) && { modelClient: suite.modelClients!.find((m) => m.app === c.clientId)!.clientId }),
       settings: settingsOf(c.clientId, env),
       url: appUrlOf(c.clientId, env),
       reads: connections.filter((x) => x.client === c.clientId),
