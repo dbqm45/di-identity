@@ -28,7 +28,7 @@ export interface StateClientSpec<S> {
   parse(value: unknown, organization: string): { state: S } | { problem: string };
 }
 
-async function readCapped(res: Response): Promise<string | null> {
+export async function readCapped(res: Response): Promise<string | null> {
   if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) {
     await res.body?.cancel();
     return null;

@@ -5,6 +5,7 @@ import { suiteApplications, type Application } from '../src/admin/apps.ts';
 import { suiteConnections, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
 import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
 import type { ChannelsClient, ChannelsState, ChannelsUpdate } from '../src/admin/channels-settings.ts';
+import type { AppStatus, Check, Listing, ModelAppClient } from '../src/admin/model-connection.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
 import { buildApp } from '../src/app.ts';
@@ -133,7 +134,7 @@ export function fakeDirectory() {
   return { directory, people, agents, providers, grantLog };
 }
 
-export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient } = {}) {
+export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[] } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -149,6 +150,7 @@ export function setup(options: { now?: () => number; applications?: Application[
     ...(options.connectionStates ? { connectionStates: options.connectionStates } : {}),
     ...(options.operatingModel ? { operatingModel: options.operatingModel } : {}),
     ...(options.channelsSettings ? { channelsSettings: options.channelsSettings } : {}),
+    ...(options.modelApps ? { modelApps: options.modelApps } : {}),
   });
   return { app, issuer, store, ...dir };
 }
@@ -204,4 +206,39 @@ export function fakeChannels(over: Partial<ChannelsState> = {}) {
     },
   };
   return { s, client };
+}
+
+/**
+ * An application as the AI model page sees it (AN14 step 2): what it answers to a list, a check and its state. `noKey`
+ * answers like an application without a key for the gateway; `down` like one that cannot be reached.
+ */
+export function fakeModelApp(app = 'di-definition', over: { models?: string[]; protocol?: 'openai' | 'anthropic'; noKey?: boolean; down?: boolean; fail?: Check['reason'] } = {}) {
+  const asked: string[] = [];
+  const at = '2026-12-18T10:00:00Z';
+  const client: ModelAppClient = {
+    app,
+    async list(organization) {
+      asked.push(`list ${organization}`);
+      if (over.down) return { unavailable: 'the application could not be reached' };
+      const listing: Listing = over.noKey
+        ? { at, outcome: 'failed', reason: 'no_key', protocol: null, models: [] }
+        : { at, outcome: 'listed', protocol: over.protocol ?? 'anthropic', models: over.models ?? ['delivery-default', 'delivery-fast', 'delivery-large'] };
+      return { value: listing };
+    },
+    async check(organization, request) {
+      asked.push(`check ${organization} ${request.model} ${request.by.name}`);
+      if (over.down) return { unavailable: 'no answer in time' };
+      const check: Check = over.noKey ? { model: request.model, at, outcome: 'failed', reason: 'no_key' }
+        : over.fail ? { model: request.model, at, outcome: 'failed', reason: over.fail }
+        : { model: request.model, at, outcome: 'passed', latency_ms: 840 };
+      return { value: check };
+    },
+    async status(organization) {
+      asked.push(`status ${organization}`);
+      if (over.down) return { unavailable: 'the application could not be reached' };
+      const status: AppStatus = over.noKey ? { app, source: 'suite', ai: 'off', reason: 'no_key', key: 'missing' } : { app, source: 'suite', ai: 'on', key: 'not_needed', model: 'delivery-default' };
+      return { value: status };
+    },
+  };
+  return { client, asked };
 }

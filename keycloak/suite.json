@@ -102,7 +102,8 @@
       "roles": [
         "admin",
         "people-reader",
-        "applications-reader"
+        "applications-reader",
+        "model-connection-reader"
       ],
       "email": false
     }
@@ -220,6 +221,13 @@
         "di-definition:items-reader"
       ],
       "why": "shows a story's acceptance criteria from DI Definition next to the latest test results that name them (step Q4 of dbqm45/qa-platform docs/plan-quality-service.pl.md)"
+    },
+    {
+      "client": "di-definition",
+      "roles": [
+        "di-identity:model-connection-reader"
+      ],
+      "why": "reads the organization's model connection (address, authentication, chosen models; never a key) set in the Admin Console, the first application of AN14 step 3 (contract 0.40.0, decision DS5)"
     }
   ],
   "identityServiceAccount": {

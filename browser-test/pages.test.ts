@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
-import { ADMIN_SUB, fakeChannels, fakeDecision, setup, signIn } from '../test/admin-fixtures.ts';
+import { ADMIN_SUB, fakeChannels, fakeDecision, fakeModelApp, setup, signIn } from '../test/admin-fixtures.ts';
 import { token } from '../test/helpers.ts';
 import type { ConnectionStateSource } from '../src/admin/connections.ts';
 
@@ -37,7 +37,16 @@ before(async () => {
   mkdirSync(SHOTS, { recursive: true });
   const decision = fakeDecision({ updated_at: '2026-12-08T09:00:00Z', decider: { name: 'Ola Test', id: 'p-ola' }, deputy: { name: 'Adm Test', id: ADMIN_SUB }, types: { 'gate.b3': { deputy: null, business_days: 5 } } });
   const channels = fakeChannels();
-  const t = setup({ now: () => Date.parse('2026-12-09T12:00:00Z'), connectionStates, operatingModel: decision.client, channelsSettings: channels.client });
+  // The AI model page (AN14 step 2): a connection with a list, the chosen models and one check, and two applications.
+  const modelApps = [fakeModelApp('di-definition').client, fakeModelApp('di-channels', { noKey: true }).client];
+  const t = setup({ now: () => Date.parse('2026-12-09T12:00:00Z'), connectionStates, operatingModel: decision.client, channelsSettings: channels.client, modelApps });
+  const by = { name: 'Adm Test', id: ADMIN_SUB };
+  await t.store.saveModelConnection({
+    organization: 'acme', base_url: 'https://llm.acme.example.com', auth: 'suite_token', protocol: 'anthropic', default_model: 'delivery-default', fast_model: 'delivery-fast',
+    listing: { at: '2026-12-09T11:50:00Z', outcome: 'listed', protocol: 'anthropic', models: ['delivery-default', 'delivery-fast', 'delivery-large'], via: 'di-definition' },
+    checks: [{ model: 'delivery-default', at: '2026-12-09T11:51:00Z', outcome: 'passed', latency_ms: 840, via: 'di-definition', by }, { model: 'delivery-fast', at: '2026-12-09T11:52:00Z', outcome: 'failed', reason: 'no_structured_output', via: 'di-definition', by }],
+    updated_at: '2026-12-09T11:50:30Z', updated_by: by,
+  }, null);
   const acme = t.people.get('acme')!;
   acme.find((p) => p.id === ADMIN_SUB)!.roles = ['di-admin:admin', 'di-decision:admin', 'di-channels:admin', 'di-release:editor'];
   acme.find((p) => p.id === 'p-ola')!.roles.push('di-decision:editor');
@@ -90,6 +99,7 @@ const PAGES: { name: string; path: string; who: 'admin' | 'member'; status?: num
   { name: 'connections', path: '/admin/o/acme/connections', who: 'admin' },
   { name: 'operating-model', path: '/admin/o/acme/operating-model', who: 'admin' },
   { name: 'channels', path: '/admin/o/acme/channels', who: 'admin' },
+  { name: 'model', path: '/admin/o/acme/model', who: 'admin' },
   { name: 'log', path: '/admin/o/acme/log', who: 'admin' },
   { name: 'confirm-remove', path: '/admin/o/acme/people/p-ola/remove', who: 'admin' },
   { name: 'member-home', path: '/admin/o/acme', who: 'member' },

@@ -74,6 +74,14 @@ osoba nie należy do organizacji; nigdy e-maila ani nazw ról. Tylko dla tokenu 
 `OIDC_SERVICE_CLIENTS` z rolą `di-identity:applications-reader`; `configure` nadaje ją kontom usługowym DI Decision,
 DI Release, DI Definition, DI Release Control, Sprintdecka i DI Quality (`serviceRoles`), więc każda z nich musi też być na tej liście.
 
+`GET /api/suite/model-connection?organization=<alias>` (kontrakt 0.40.0, `contract/model-connection.schema.json`,
+AN14 krok 2, decyzja DS5) zwraca połączenie organizacji z jej modelem, ustawione na stronie AI model w Admin Console:
+adres gatewaya albo API dostawcy, sposób uwierzytelnienia (`suite_token` albo `app_key`), wykryty protokół (`openai`
+albo `anthropic`), model domyślny i opcjonalnie szybki, ostatni odczyt listy i ostatnie sprawdzenie każdego wybranego
+modelu. Nigdy klucza (DS2). 404, gdy organizacja go nie ustawiła: aplikacja bierze wtedy własne zmienne środowiska.
+Tylko dla tokenu konta usługowego z listy `OIDC_SERVICE_CLIENTS` z rolą `di-identity:model-connection-reader`;
+`configure` nadaje ją na start kontu usługowemu DI Definition (pierwsza aplikacja kroku 3).
+
 Role tylko dla kont usługowych innych aplikacji (`serviceOnlyRoles` przy kliencie) `configure` tworzy razem z klientem,
 ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś dwie:
 `di-decision:decisions-reader` dla konta usługowego DI Definition. Służy do kopii indeksu decyzji suity z API pdi
@@ -235,6 +243,31 @@ otwarciu strony i nie ma kopii.
   wysyła tylko wtedy, gdy coś się zmieniło, z `base` = `updated_at`, które widziała (równoległa zmiana to 409), i
   wpisuje `channels_settings_changed` z listą zmienionych pól do Change log. Bez katalogu stanu w DI Channels strona
   pokazuje zasady bez formularza, z powodem.
+
+### AI model (AN14, krok 2)
+
+Strona `/admin/o/<org>/model` (decyzja DS5, kontrakt 0.40.0, `src/admin/model-connection.ts`): model, którego
+aplikacje suity używają w tej organizacji — własny gateway organizacji albo API dostawcy. Połączenie trzyma DI Identity
+(tabela `model_connections`, migracja `006`), bez klucza.
+
+- Administrator konsoli podaje adres (https; http tylko na localhost, gdy konsola sama działa lokalnie; bez `/v1`,
+  bez użytkownika, hasła i zapytania) i sposób uwierzytelnienia: token suity (gateway sprawdza token konta usługowego
+  aplikacji kluczami JWKS suity) albo klucz w każdej aplikacji.
+- „Read the model list” i „Check the model” robi aplikacja, nie DI Identity: konto usługowe `di-identity` ma role
+  administracyjne realmu, więc jego token nigdy nie wychodzi poza suitę, a usługa tożsamości nie łączy się z żadnym
+  adresem podanym przez organizację. Konsola pyta po kolei aplikacje z `APP_URL_<CLIENT_ID>` i
+  `MODEL_SECRET_<CLIENT_ID>` (co najmniej 32 znaki, inny niż pozostałe sekrety tej aplikacji dla konsoli; ta sama
+  wartość w aplikacji) podpisanym `GET`/`POST <adres>/api/suite/model-connection/models|check|status?organization=<alias>`
+  (5 s, sprawdzenie 60 s, bez przekierowań, 256 KB, sprawdzenie schematem). Aplikacja bez klucza do gatewaya
+  (`reason: no_key`) przepuszcza kolejną. Protokół wynika z odpowiedzi na `GET <adres>/v1/models`; modele wybiera się
+  tylko z odczytanej listy, a strona ostrzega, gdy gateway już ich nie wymienia.
+- Sprawdzenie to jedno krótkie zapytanie z odpowiedzią w stałym kształcie JSON; płaci organizacja. Treść zapytania i
+  odpowiedzi nie jest nigdzie zapisywana. Zostaje ostatni wynik dla każdego wybranego modelu.
+- Inny adres czyści protokół, listę i wybrane modele. Każda zmiana z `base` = `updated_at` (równoległa zmiana to 409);
+  do Change log trafiają `model_connection_changed`, `model_listed`, `model_models_chosen`, `model_checked`,
+  `model_connection_removed`. Usunięcie pyta najpierw; aplikacje wracają wtedy do własnych ustawień.
+- Dziś żadna aplikacja nie ma jeszcze tych tras (krok 3 zaczyna od DI Definition), więc strona zapisuje adres, a odczyt
+  listy mówi, że nie ma połączonej aplikacji.
 
 ### Strona logowania bez hasła (DI1)
 
