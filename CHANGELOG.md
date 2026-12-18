@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.47] - 2026-12-18
+
+### Added
+
+- **keycloak:** give DI Channels a model gateway client (#60)
+
 ## [0.1.46] - 2026-12-18
 
 ### Added
