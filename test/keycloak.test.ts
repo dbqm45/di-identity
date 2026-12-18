@@ -570,14 +570,14 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual([...ofIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
     // At an organization's model gateway DI Definition and DI Channels show a token of their own model client (AN14): no
     // role in any suite service, no person claim, audience di-model-gateway only, so no suite service accepts it.
-    for (const model of ['di-definition-model', 'di-channels-model']) {
+    for (const model of ['di-definition-model', 'di-channels-model', 'di-quality-model']) {
       const gateway = await tokenRequest({ grant_type: 'client_credentials', client_id: model, client_secret: await secretOf(model) });
       assert.equal(gateway.status, 200, model);
       const gatewayClaims = JSON.parse(Buffer.from(String(gateway.body.access_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
       assert.equal(gatewayClaims.aud, MODEL_GATEWAY_AUDIENCE);
       assert.equal(gatewayClaims.azp, model);
       for (const claim of ['resource_access', 'realm_access', 'organization', 'kind', 'owner', 'email', 'name', 'preferred_username', 'clientHost', 'clientAddress']) assert.equal(gatewayClaims[claim], undefined, `${model} ${claim}`);
-      for (const audience of ['di-identity', 'di-decision', 'di-definition', 'di-channels']) {
+      for (const audience of ['di-identity', 'di-decision', 'di-definition', 'di-channels', 'di-quality']) {
         await assert.rejects(createVerifier({ issuer, audience, serviceClients: [model], fetchJwks: discoveryJwks(issuer) }).verify(String(gateway.body.access_token)), `${model} at ${audience}`);
       }
     }
@@ -595,6 +595,9 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const items = await createVerifier({ issuer, audience: 'di-definition', serviceClients: ['di-quality'], fetchJwks: discoveryJwks(issuer) }).verify(String(quality.body.access_token));
     assert.equal(items.kind, 'service');
     assert.deepEqual(items.roles, ['items-reader']);
+    // ... and the organization's model connection from this service, for qa --assist (AN14).
+    const qualityAtIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-quality'], fetchJwks: discoveryJwks(issuer) }).verify(String(quality.body.access_token));
+    assert.deepEqual([...qualityAtIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
     const app = buildApp({ version: 't', verifier, eventsSecret: 'x'.repeat(32), vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
     const emailClients = suite.clients.filter((c) => c.email).map((c) => c.clientId);
     assert.ok(emailClients.includes('di-channels'));
