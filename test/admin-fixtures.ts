@@ -4,7 +4,7 @@ import { DirectoryError, type Directory, type Person, type AgentView, type RoleH
 import { suiteApplications, type Application } from '../src/admin/apps.ts';
 import { suiteConnections, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
 import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
-import type { ChannelsClient, ChannelsState, ChannelsUpdate } from '../src/admin/channels-settings.ts';
+import { NOT_SERVED, type ChannelsClient, type ChannelsState, type ChannelsUpdate, type SlackAnswer, type SlackInstall } from '../src/admin/channels-settings.ts';
 import type { AppStatus, Check, Listing, ModelAppClient } from '../src/admin/model-connection.ts';
 import { loadSuite } from '../src/keycloak/configure.ts';
 import { memoryAdminStore } from '../src/admin/store.ts';
@@ -190,12 +190,20 @@ export const CH_DEFAULTS: ChannelsState['settings'] = {
 
 /** DI Channels' side as the console sees it: the stored settings, the environment's fields and every write it received. */
 export function fakeChannels(over: Partial<ChannelsState> = {}) {
-  const s = { settings: structuredClone(CH_DEFAULTS), history: [] as ChannelsState['history'], writes: [] as ChannelsUpdate[], refuse: 0, clock: 0 };
+  const s = {
+    settings: structuredClone(CH_DEFAULTS), history: [] as ChannelsState['history'], writes: [] as ChannelsUpdate[], refuse: 0, clock: 0,
+    /** false: DI Channels serves no workspace for the organization (404 on read). */
+    served: true,
+    connects: [] as { organization: string; by: { name: string; id: string } }[],
+    disconnects: [] as string[],
+    connectAnswer: null as SlackAnswer<SlackInstall> | null,
+    disconnectAnswer: null as SlackAnswer<true> | null,
+  };
   const state = (organization: string): ChannelsState => ({
     organization, settings: s.settings, managed: [], editable: true, slack: { state: 'connected', team: 'Acme <Slack>', missing_scopes: [] }, history: s.history, ...over,
   });
   const client: ChannelsClient = {
-    async read(organization) { return { state: state(organization) }; },
+    async read(organization) { return s.served ? { state: state(organization) } : { unavailable: NOT_SERVED }; },
     async write(organization, update) {
       s.writes.push(structuredClone(update));
       if (s.refuse) return { refused: s.refuse, problems: s.refuse === 422 ? ['quiet_hours.time_zone is not a known time zone'] : [] };
@@ -203,6 +211,16 @@ export function fakeChannels(over: Partial<ChannelsState> = {}) {
       s.settings = { ...CH_DEFAULTS, ...update.settings, updated_at: `2026-12-08T11:00:0${s.clock++}Z` };
       s.history.unshift({ at: s.settings.updated_at!, by: update.by.name, what: update.what });
       return { state: state(organization) };
+    },
+    async connectSlack(organization, by) {
+      s.connects.push({ organization, by });
+      return s.connectAnswer ?? { ok: { organization, install_url: `https://slack.com/oauth/v2/authorize?client_id=1.2&state=st-${organization}`, expires_at: '2026-12-23T12:10:00Z' } };
+    },
+    async disconnectSlack(organization) {
+      s.disconnects.push(organization);
+      const answer = s.disconnectAnswer ?? { ok: true as const };
+      if ('ok' in answer) s.served = false;
+      return answer;
     },
   };
   return { s, client };

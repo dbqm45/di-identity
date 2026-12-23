@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dbqm45/di-contract/contract/model-connection.schema.json",
-  "title": "Połączenie organizacji z modelem (kontrakt suity 0.40.0)",
-  "description": "AN14, decyzja DS5: model dla aplikacji suity wskazuje organizacja — własny gateway albo API dostawcy; suita nie buduje bramy i nie trzyma klucza (DS2). Administrator organizacji podaje w Admin Console adres i sposób uwierzytelnienia; protokół (`openai` albo `anthropic`) suita wykrywa po `GET <base_url>/v1/models`, a model domyślny i opcjonalnie szybki administrator wybiera z odczytanej listy. Właścicielem jest usługa tożsamości (DI Identity), przy organizacji. Korzeń to połączenie (`$defs.connection`) — odpowiedź na `GET /api/suite/model-connection?organization=<alias>` tokenem konta usługowego aplikacji suity (client_credentials) z rolą `di-identity:model-connection-reader`; 404, gdy organizacja go nie ustawiła: aplikacja bierze wtedy własne zmienne środowiska. Przy `auth: app_key` konsola prosi aplikację z kluczem o listę (`GET /api/suite/model-connection/models?organization=<alias>`, odpowiedź `$defs.listing`), sprawdzenie (`POST /api/suite/model-connection/check`, treść `$defs.check_request`, odpowiedź `$defs.check`) i stan (`GET /api/suite/model-connection/status?organization=<alias>`, odpowiedź `$defs.status`); żądania podpisane X-DI-Timestamp i X-DI-Signature: v1=<hex HMAC-SHA256(sekret pary aplikacja–konsola do modelu, \"<timestamp>.<METODA>.<ścieżka z zapytaniem>.<treść>\")>, okno 5 minut, osobny sekret; bez sekretu aplikacja tych tras nie ma (404). Nigdzie klucza, tokenu, treści zapytań i odpowiedzi modelu ani e-maila; przyczyny błędów to stałe wartości `reason`.",
+  "title": "Połączenie organizacji z modelem (kontrakt suity 0.43.0)",
+  "description": "AN14, decyzja DS5: model dla aplikacji suity wskazuje organizacja — własny gateway albo API dostawcy; suita nie buduje bramy i nie trzyma klucza (DS2). Administrator organizacji podaje w Admin Console adres i sposób uwierzytelnienia; protokół (`openai` albo `anthropic`) suita wykrywa po `GET <base_url>/v1/models`, a model domyślny i opcjonalnie szybki administrator wybiera z odczytanej listy. Właścicielem jest usługa tożsamości (DI Identity), przy organizacji. Korzeń to połączenie (`$defs.connection`) — odpowiedź na `GET /api/suite/model-connection?organization=<alias>` tokenem konta usługowego aplikacji suity (client_credentials) z rolą `di-identity:model-connection-reader`; 404, gdy organizacja go nie ustawiła: aplikacja bierze wtedy własne zmienne środowiska. Gatewaya nigdy nie woła usługa tożsamości: listę, sprawdzenie i stan robi zawsze aplikacja, przy obu sposobach uwierzytelnienia (od 0.40.1 tak opisane; kształt bez zmian) — konsola prosi ją o listę (`GET /api/suite/model-connection/models?organization=<alias>`, odpowiedź `$defs.listing`), sprawdzenie (`POST /api/suite/model-connection/check`, treść `$defs.check_request`, odpowiedź `$defs.check`) i stan (`GET /api/suite/model-connection/status?organization=<alias>`, odpowiedź `$defs.status`); żądania podpisane X-DI-Timestamp i X-DI-Signature: v1=<hex HMAC-SHA256(sekret pary aplikacja–konsola do modelu, \"<timestamp>.<METODA>.<ścieżka z zapytaniem>.<treść>\")>, okno 5 minut, osobny sekret; bez sekretu aplikacja tych tras nie ma (404). Nigdzie klucza, tokenu, treści zapytań i odpowiedzi modelu ani e-maila; przyczyny błędów to stałe wartości `reason`.",
   "$ref": "#/$defs/connection",
   "$defs": {
     "connection": {
@@ -32,7 +32,7 @@
             "suite_token",
             "app_key"
           ],
-          "description": "Jak aplikacja uwierzytelnia się w gatewayu. `suite_token` — gateway ufa tokenom suity: aplikacja wysyła token swojego konta usługowego z usługi tożsamości (JWT, sprawdzany kluczami JWKS suity), a listę i sprawdzenie może zrobić sama usługa tożsamości; `app_key` — gateway przyjmuje tylko klucz, który każda aplikacja ma w swojej konfiguracji (jak przed 0.40.0), a listę i sprawdzenie robi aplikacja z kluczem na podpisane żądanie konsoli."
+          "description": "Jak aplikacja uwierzytelnia się w gatewayu. `suite_token` — gateway ufa tokenom suity: aplikacja wysyła token swojego klienta modelu z usługi tożsamości (client_credentials, konto bez żadnej roli w suicie, audience `di-model-gateway`; JWT sprawdzany kluczami JWKS suity i po `azp`), nigdy tokenu swojego konta usługowego, które ma role w innych usługach; `app_key` — gateway przyjmuje tylko klucz, który każda aplikacja ma w swojej konfiguracji (jak przed 0.40.0). W obu przypadkach listę i sprawdzenie robi aplikacja na podpisane żądanie konsoli; usługa tożsamości nie woła gatewaya."
         },
         "protocol": {
           "$ref": "#/$defs/protocol"
@@ -139,7 +139,7 @@
         "no_key",
         "other"
       ],
-      "description": "Stała przyczyna, nigdy treść odpowiedzi gatewaya: `unreachable` — brak połączenia; `not_https` — adres bez https; `private_address` — adres w sieci prywatnej, a instalacja jej nie dopuszcza; `unauthorized` / `forbidden` — 401 / 403 gatewaya; `not_found` — brak `/v1/models`; `unknown_protocol` — lista w kształcie ani OpenAI, ani Anthropic; `model_not_listed` — modelu nie ma na liście; `no_structured_output` — model nie odpowiedział według schematu; `invalid_answer` — odpowiedź niezgodna ze schematem; `refused` — model odmówił; `rate_limited` — 429; `timeout` — przekroczony czas; `no_key` — aplikacja nie ma klucza (`auth: app_key`); `other` — inna."
+      "description": "Stała przyczyna, nigdy treść odpowiedzi gatewaya: `unreachable` — brak połączenia; `not_https` — adres bez https; `private_address` — adres w sieci prywatnej, a instalacja jej nie dopuszcza; `unauthorized` / `forbidden` — 401 / 403 gatewaya; `not_found` — brak `/v1/models`; `unknown_protocol` — lista w kształcie ani OpenAI, ani Anthropic; `model_not_listed` — modelu nie ma na liście; `no_structured_output` — model nie odpowiedział według schematu; `invalid_answer` — odpowiedź niezgodna ze schematem; `refused` — model odmówił; `rate_limited` — 429; `timeout` — przekroczony czas; `no_key` — aplikacja nie ma poświadczenia do gatewaya (klucza przy `auth: app_key`, sekretu klienta modelu przy `suite_token`); `other` — inna."
     },
     "person": {
       "type": "object",
@@ -202,7 +202,7 @@
         },
         "via": {
           "$ref": "#/$defs/app",
-          "description": "Aplikacja, która odczytała listę (`auth: app_key`); brak = usługa tożsamości."
+          "description": "Aplikacja, która odczytała listę (przy obu sposobach uwierzytelnienia). Brak tylko w zapisach sprzed 0.40.1."
         }
       },
       "if": {
@@ -279,7 +279,7 @@
         },
         "via": {
           "$ref": "#/$defs/app",
-          "description": "Aplikacja, która wysłała zapytanie (`auth: app_key`); brak = usługa tożsamości (`auth: suite_token`)."
+          "description": "Aplikacja, która wysłała zapytanie (przy obu sposobach uwierzytelnienia). Brak tylko w zapisach sprzed 0.40.1."
         },
         "by": {
           "$ref": "#/$defs/person",
@@ -313,7 +313,7 @@
         "model",
         "by"
       ],
-      "description": "Treść podpisanego `POST /api/suite/model-connection/check` konsoli do aplikacji z kluczem (`auth: app_key`). Bez adresu: aplikacja bierze adres z połączenia w usłudze tożsamości, nigdy z żądania.",
+      "description": "Treść podpisanego `POST /api/suite/model-connection/check` konsoli do aplikacji (przy `auth: suite_token` i `app_key`). Bez adresu: aplikacja bierze adres z połączenia w usłudze tożsamości, nigdy z żądania.",
       "properties": {
         "model": {
           "$ref": "#/$defs/model"

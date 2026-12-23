@@ -74,7 +74,7 @@ export const TOOLS: Tool[] = [
   {
     id: 'slack',
     name: 'Slack',
-    uses: [{ app: 'di-channels', appName: 'DI Channels', purpose: 'Answers questions in Slack: reads commands and posts messages.', how: 'A Slack app, its signing secret in DI Channels\' configuration', access: 'write', writes: 'posts messages' }],
+    uses: [{ app: 'di-channels', appName: 'DI Channels', purpose: 'Answers questions in Slack: reads commands and posts messages.', how: 'One Slack app of the suite, installed in each organization\'s workspace (Channels page of this console)', access: 'write', writes: 'posts messages' }],
   },
   { id: 'miro', name: 'Miro', uses: [] },
 ];

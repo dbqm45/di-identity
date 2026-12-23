@@ -1033,6 +1033,90 @@ test('CH-05: a field set in DI Channels\' environment is read only and never sen
   assert.equal((await post(locked.app, '/admin/o/acme/channels/settings', locked.session, { csrf: csrfOf(page.body), base: '', ...QUIET_FORM, watch: 'C0ABC' })).statusCode, 409);
 });
 
+// --- Connecting Slack (step 4 of dbqm45/di-channels docs/plan-wielodostepnosc.md, contract 0.43.0) ---
+
+test('CH-06: an organization DI Channels does not serve yet gets "Connect Slack", which leads on to Slack by a link', async () => {
+  const { open, app, session, channels, store } = await channelsSetup();
+  channels.s.served = false;
+  const res = await open();
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /No Slack workspace is connected for acme/);
+  assert.match(res.body, /<form class="inline" method="post" action="\/admin\/o\/acme\/channels\/slack\/connect">/);
+  assert.doesNotMatch(res.body, /The settings could not be read|channels\/settings/);
+  const go = await post(app, '/admin/o/acme/channels/slack/connect', session, { csrf: csrfOf(res.body) });
+  assert.equal(go.statusCode, 200, 'a page, not a redirect: the console lets forms go only to itself');
+  assert.deepEqual(channels.s.connects, [{ organization: 'acme', by: ADM }]);
+  assert.match(go.body, /<a class="dis-btn dis-btn--primary" href="https:\/\/slack.com\/oauth\/v2\/authorize\?client_id=1.2&amp;state=st-acme" rel="noopener noreferrer">Continue in Slack<\/a>/);
+  assert.match(go.body, /until 2026-12-23 12:10 UTC/);
+  assert.doesNotMatch(go.body, /<form[^>]+slack\.com/);
+  const log = (await store.latest('acme', 10)).filter((e) => e.kind === 'channels_slack_connect_started').map((e) => e.subject);
+  assert.deepEqual(log, ['Slack install started']);
+});
+
+test('CH-07: a workspace connected from the console says who connected it and can be disconnected after a confirmation', async () => {
+  const connected = { state: 'connected' as const, team: 'Acme', missing_scopes: [], source: 'console' as const, connected_at: '2026-12-23T12:00:00Z', connected_by: { name: 'Ola Test', id: 'p-ola' } };
+  const { open, app, session, channels, store } = await channelsSetup({ slack: connected });
+  const res = await open();
+  assert.match(res.body, /Connected from this console by Ola Test on 2026-12-23 12:00 UTC\./);
+  assert.match(res.body, /<a class="dis-btn dis-btn--danger" href="\/admin\/o\/acme\/channels\/slack\/disconnect">Disconnect Slack<\/a>/);
+  const ask = await app.inject({ url: '/admin/o/acme/channels/slack/disconnect', headers: { cookie: session } });
+  assert.equal(ask.statusCode, 200);
+  assert.match(ask.body, /Disconnect Slack \(Acme\) from acme\?/);
+  assert.match(ask.body, /revoke the app&#39;s token|revoke the app's token/);
+  assert.equal(channels.s.disconnects.length, 0, 'asking changes nothing');
+  const gone = await post(app, '/admin/o/acme/channels/slack/disconnect', session, { csrf: csrfOf(ask.body) });
+  assert.equal(gone.statusCode, 303);
+  assert.equal(gone.headers.location, '/admin/o/acme/channels');
+  assert.deepEqual(channels.s.disconnects, ['acme']);
+  assert.match((await open()).body, /No Slack workspace is connected for acme/);
+  const log = (await store.latest('acme', 10)).filter((e) => e.kind === 'channels_slack_disconnected').map((e) => e.subject);
+  assert.deepEqual(log, ['Slack workspace disconnected']);
+
+  const expired = await (await channelsSetup({ slack: { ...connected, state: 'expired' } })).open();
+  assert.match(expired.body, /Slack no longer accepts the bot token: connect Slack again\./);
+  assert.match(expired.body, /<button type="submit" class="dis-btn--primary">Connect Slack again<\/button>/);
+  assert.doesNotMatch(expired.body, /SLACK_BOT_TOKEN/);
+});
+
+test('CH-08: the environment\'s workspace is named as such and can be moved to the console; it is not disconnected here', async () => {
+  const { open, app, session } = await channelsSetup({ slack: { state: 'connected', team: 'Acme', missing_scopes: [], source: 'env' } });
+  const res = await open();
+  assert.match(res.body, /set in DI Channels&#39; environment \(SLACK_BOT_TOKEN\)|set in DI Channels' environment \(SLACK_BOT_TOKEN\)/);
+  assert.match(res.body, /Move it to the console/);
+  assert.doesNotMatch(res.body, /Disconnect Slack/);
+  assert.equal((await app.inject({ url: '/admin/o/acme/channels/slack/disconnect', headers: { cookie: session } })).statusCode, 404);
+});
+
+test('CH-09: refusals: no DI Channels admin, DI Channels off or not set up for OAuth, its refusal to disconnect, a form from elsewhere', async () => {
+  const viewer = await channelsSetup({}, ['di-admin:admin', 'di-channels:viewer']);
+  viewer.channels.s.served = false;
+  const ro = await viewer.open();
+  assert.match(ro.body, /Only a person with the admin role of DI Channels \(di-channels:admin\) in acme connects or disconnects Slack/);
+  assert.doesNotMatch(ro.body, /slack\/connect/);
+  assert.equal((await post(viewer.app, '/admin/o/acme/channels/slack/connect', viewer.session, { csrf: csrfOf(ro.body) })).statusCode, 403);
+  assert.equal((await post(viewer.app, '/admin/o/acme/channels/slack/disconnect', viewer.session, { csrf: csrfOf(ro.body) })).statusCode, 403);
+  assert.equal(viewer.channels.s.connects.length + viewer.channels.s.disconnects.length, 0);
+
+  const { open, app, session, channels } = await channelsSetup();
+  const csrf = csrfOf((await open()).body);
+  channels.s.connectAnswer = { refused: 409, reason: 'connecting Slack from the console is not set up in DI Channels (SLACK_CLIENT_ID)' };
+  const off = await post(app, '/admin/o/acme/channels/slack/connect', session, { csrf });
+  assert.equal(off.statusCode, 409);
+  assert.match(off.body, /DI Channels cannot connect Slack from the console yet: connecting Slack from the console is not set up in DI Channels \(SLACK_CLIENT_ID\)\./);
+  channels.s.connectAnswer = { refused: 404, reason: '' };
+  assert.match((await post(app, '/admin/o/acme/channels/slack/connect', session, { csrf })).body, /needs version 0\.1\.20 or later/);
+  channels.s.disconnectAnswer = { refused: 409, reason: 'set in the environment' };
+  const keep = await post(app, '/admin/o/acme/channels/slack/disconnect', session, { csrf });
+  assert.equal(keep.statusCode, 409);
+  assert.match(keep.body, /DI Channels keeps this workspace: set in the environment\./);
+  assert.equal((await post(app, '/admin/o/acme/channels/slack/connect', session, { csrf }, 'https://evil.example')).statusCode, 403);
+  assert.equal((await post(app, '/admin/o/acme/channels/slack/connect', session, { csrf: 'x' })).statusCode, 403);
+
+  const t = setup();
+  const { session: plain } = await signIn(t.app, t.issuer);
+  assert.equal((await post(t.app, '/admin/o/acme/channels/slack/connect', plain!, { csrf: csrfOf((await t.app.inject({ url: '/admin/o/acme/channels', headers: { cookie: plain! } })).body) })).statusCode, 404);
+});
+
 // --- The suite's look (docs/plan-admin-console-wyglad.md, step 1) ---
 
 test('DS-01: one stylesheet from the console itself, named by its content, with the pinned tokens and Inter; no inline style', async () => {

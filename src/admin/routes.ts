@@ -4,10 +4,10 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, modelBody, refusal, confirmBody, homeBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
 import { AUTHS, REASON_TEXT, checkBaseUrl, connectionProblems, isModel, stamp, type Auth, type Check, type Listing, type ModelAppClient, type ModelConnection } from './model-connection.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
-import { CHANNEL, CHANNELS_APP, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
+import { CHANNEL, CHANNELS_APP, NOT_SERVED, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
 import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp } from './packages.ts';
@@ -492,6 +492,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (!(await onIn(org)).on.has(CHANNELS_APP)) return { kind: 'off' };
     const [answer, who] = await Promise.all([input.channelsSettings.read(org), channelsPeople(session, org)]);
     if ('state' in answer) return { kind: 'state', state: answer.state, ...who, csrf: session.csrf, timeZones: timeZones() };
+    if ('unavailable' in answer && answer.unavailable === NOT_SERVED) return { kind: 'not_served', canEdit: who.canEdit, csrf: session.csrf };
     return { kind: 'unavailable', reason: 'unavailable' in answer ? answer.unavailable : `DI Channels answered ${answer.refused}` };
   };
 
@@ -524,6 +525,51 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     out.suggestions = { problems: field('suggest_problems') === 'yes', decisions: field('suggest_decisions') === 'yes' };
     return out;
   };
+
+  // Connecting and disconnecting the organization's Slack workspace (step 4 of dbqm45/di-channels
+  // docs/plan-wielodostepnosc.md, contract 0.43.0): DI Channels keeps the token; the console only asks.
+  /** Why this person may not connect or disconnect Slack in this organization, or null. */
+  const slackRefusal = async (session: AdminSession, org: string): Promise<{ status: number; message: string } | null> => {
+    if (!input.channelsSettings) return { status: 404, message: 'DI Channels is not connected to the console.' };
+    if (!(await onIn(org)).on.has(CHANNELS_APP)) return { status: 409, message: 'DI Channels is off in this organization.' };
+    if (!(await channelsPeople(session, org)).canEdit) return { status: 403, message: `Only a person with the admin role of DI Channels (${CHANNELS_ADMIN}) in ${org} connects or disconnects Slack.` };
+    return null;
+  };
+  const withReason = (text: string, reason: string) => (reason ? `${text}: ${reason}.` : `${text}.`);
+
+  app.post('/admin/o/:org/channels/slack/connect', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const refused = await slackRefusal(session, org);
+    if (refused) return html(reply, refused.status, refusal(refused.message));
+    const answer = await input.channelsSettings!.connectSlack(org, { name: session.name, id: session.sub });
+    if ('ok' in answer) {
+      await record(session, org, 'channels_slack_connect_started', 'Slack install started');
+      return html(reply, 200, page({ session, org, section: 'channels', apps: input.applications }, slackHandoffBody(org, answer.ok.install_url, answer.ok.expires_at)));
+    }
+    if ('unavailable' in answer) return html(reply, 502, refusal(`DI Channels did not give an install address: ${answer.unavailable}.`));
+    if (answer.refused === 409) return html(reply, 409, refusal(withReason('DI Channels cannot connect Slack from the console yet', answer.reason)));
+    if (answer.refused === 404) return html(reply, 409, refusal('This DI Channels does not offer connecting Slack from the console (it needs version 0.1.20 or later).'));
+    return html(reply, 502, refusal(withReason(`DI Channels did not give an install address (HTTP ${answer.refused})`, answer.reason)));
+  });
+
+  app.post('/admin/o/:org/channels/slack/disconnect', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const refused = await slackRefusal(session, org);
+    if (refused) return html(reply, refused.status, refusal(refused.message));
+    const answer = await input.channelsSettings!.disconnectSlack(org);
+    if ('ok' in answer) {
+      await record(session, org, 'channels_slack_disconnected', 'Slack workspace disconnected');
+      return back(reply, org, 'channels');
+    }
+    if ('unavailable' in answer) return html(reply, 502, refusal(`DI Channels did not disconnect Slack: ${answer.unavailable}.`));
+    if (answer.refused === 409) return html(reply, 409, refusal(withReason('DI Channels keeps this workspace', answer.reason)));
+    if (answer.refused === 404) return html(reply, 404, refusal(withReason('No Slack workspace is connected from the console', answer.reason)));
+    return html(reply, 502, refusal(withReason(`DI Channels did not disconnect Slack (HTTP ${answer.refused})`, answer.reason)));
+  });
 
   const LABELS: Record<ChannelsField, string> = { quiet_hours: 'quiet hours', approver: 'approver', watch: 'watched channels', suggestions: 'suggestions' };
 
@@ -958,7 +1004,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   // A GET of the address a destructive form posts to shows what goes and what follows, with the same form behind a red
   // button. It changes nothing; the POST keeps every check of its own and still works without this page.
 
-  type Section = 'people' | 'invitations' | 'sign-in' | 'agents' | 'operating-model' | 'model';
+  type Section = 'people' | 'invitations' | 'sign-in' | 'agents' | 'operating-model' | 'model' | 'channels';
   const confirmFor = (section: Section, build: (org: string, session: AdminSession, request: FastifyRequest) => Promise<Confirmation | { status: number; message: string }>) =>
     async (request: FastifyRequest, reply: FastifyReply) => {
       const found = await sessionOf(request);
@@ -975,6 +1021,23 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   };
   const NO_PERSON = { status: 404, message: 'No such person in this organization.' };
   const LAST_ADMIN = { status: 409, message: 'The organization would be left without its last administrator.' };
+
+  app.get('/admin/o/:org/channels/slack/disconnect', confirmFor('channels', async (org, session) => {
+    const refused = await slackRefusal(session, org);
+    if (refused) return refused;
+    const read = await input.channelsSettings!.read(org);
+    if (!('state' in read) || read.state.slack.source !== 'console') return { status: 404, message: 'No Slack workspace is connected from the console in this organization.' };
+    const team = read.state.slack.team ? ` (${read.state.slack.team})` : '';
+    return {
+      question: `Disconnect Slack${team} from ${org}?`,
+      effects: [
+        `DI Channels stops answering in this workspace and stops sending ${org}'s notifications there.`,
+        'DI Channels asks Slack to revoke the app\'s token. The app stays listed in the workspace until someone removes it there.',
+        'The notification rules stay in DI Channels and apply again after connecting.',
+      ],
+      action: `/admin/o/${org}/channels/slack/disconnect`, button: 'Disconnect Slack', cancel: `/admin/o/${org}/channels`,
+    };
+  }));
 
   app.get('/admin/o/:org/people/:id/remove', confirmFor('people', async (org, _session, request) => {
     const { id } = request.params as { id: string };
