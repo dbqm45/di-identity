@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.51] - 2026-12-23
+
+### Added
+
+- **admin:** show the Slack install result on the Channels page (#64)
+
 ## [0.1.50] - 2026-12-23
 
 ### Added
