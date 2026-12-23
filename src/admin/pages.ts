@@ -620,17 +620,34 @@ export function slackHandoffBody(org: string, installUrl: string, expiresAt: str
   return `<h1>Continue in Slack</h1>
 <p>Slack asks you to allow DI Suite in a workspace. Choose the workspace of ${escape(org)}: one workspace belongs to one organization of the suite.</p>
 <p><a class="dis-btn dis-btn--primary" href="${escape(installUrl)}" rel="noopener noreferrer">Continue in Slack</a> <a class="dis-btn" href="/admin/o/${escape(org)}/channels">Cancel</a></p>
-<p class="muted">The link works once, until ${utc(expiresAt)}. Slack then shows DI Channels' page with the result; come back to the Channels page to see the workspace.</p>`;
+<p class="muted">The link works once, until ${utc(expiresAt)}. Slack then brings you back to the Channels page with the result.</p>`;
 }
+
+/**
+ * What DI Channels says when it sends the admin back from Slack (`?slack=<code>` on the Channels page; the codes are
+ * DI Channels' `CONSOLE_RESULTS` in src/slack-oauth.ts). Only a known code shows, always with its own fixed text: nothing
+ * from the address reaches the page.
+ */
+export const SLACK_RESULTS = {
+  connected: ['ok', 'Slack connected', 'DI Channels now uses this Slack workspace for your organization.'],
+  cancelled: ['neutral', 'Slack not connected', 'The installation was cancelled in Slack.'],
+  failed: ['problem', 'Slack not connected', 'Slack did not complete the installation. Try again; if it fails again, the operator of DI Channels finds the reason in its log.'],
+  other_organization: ['problem', 'Slack not connected', 'This Slack workspace is already connected to another organization in the suite.'],
+  taken: ['waiting', 'Slack not connected', 'Your organization already has another Slack workspace connected: disconnect it here first.'],
+} as const satisfies Record<string, readonly ['ok' | 'neutral' | 'problem' | 'waiting', string, string]>;
+export type SlackResult = keyof typeof SLACK_RESULTS;
+export const slackResultOf = (value: unknown): SlackResult | undefined =>
+  typeof value === 'string' && Object.hasOwn(SLACK_RESULTS, value) ? (value as SlackResult) : undefined;
 
 /**
  * DI Channels' notification rules (AC4, docs/plan-admin-console-ac4.md), read from DI Channels each time (the console
  * keeps no copy): the Slack installation on top, then the rules. A rule set in DI Channels' environment is shown read
  * only. Editable only by an admin of DI Channels in the organization; the approver is chosen among DI Decision's people.
  */
-export function channelsBody(org: string, view: ChannelsView): string {
+export function channelsBody(org: string, view: ChannelsView, result?: SlackResult): string {
+  const notice = result ? (([tone, label, text]) => `<p data-notice="slack" role="status">${pill(tone, label)} ${text}</p>`)(SLACK_RESULTS[result]) : '';
   const intro = `<h1>Channels</h1>
-<p>How DI Channels notifies people of ${escape(org)} in Slack. DI Channels keeps these rules and reads them for every message; this page reads them from there and sends changes there.</p>`;
+<p>How DI Channels notifies people of ${escape(org)} in Slack. DI Channels keeps these rules and reads them for every message; this page reads them from there and sends changes there.</p>${notice}`;
   if (view.kind === 'not_connected') {
     return `${intro}<p class="muted">DI Channels is not connected to the console: set APP_URL_DI_CHANNELS and CHANNELS_ADMIN_SECRET_DI_CHANNELS (the same secret as SUITE_ADMIN_SECRET in DI Channels).</p>`;
   }

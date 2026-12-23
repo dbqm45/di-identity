@@ -250,7 +250,9 @@ otwarciu strony i nie ma kopii.
   DI Channels oddaje adres autoryzacji w Slacku z jednorazowym `state` (10 minut); konsola sprawdza, że to adres
   `https://slack.com/oauth/v2/authorize?` dla tej organizacji, i pokazuje stronę z linkiem „Continue in Slack”, bo jej
   polityka treści (`form-action 'self'`) nie pozwala przekierować formularza poza konsolę. Slack wraca do DI Channels,
-  nie do konsoli. Odmowę DI Channels (np. 409 bez `SLACK_CLIENT_ID`) konsola pokazuje z jego krótkim powodem.
+  a ten odsyła przeglądarkę na stronę *Channels* z kodem wyniku (`?slack=connected`, `cancelled`, `failed`,
+  `other_organization` albo `taken`); strona pokazuje do znanego kodu własny, stały tekst (`SLACK_RESULTS`), inny
+  kod pomija. Odmowę DI Channels (np. 409 bez `SLACK_CLIENT_ID`) konsola pokazuje z jego krótkim powodem.
 - Podłącza i odłącza tylko osoba z `di-channels:admin` w organizacji, w której DI Channels jest włączony; konsola
   wpisuje `channels_slack_connect_started` i `channels_slack_disconnected` do Change log (bez tokenu i adresu).
 - Pod nim zasady: godziny ciszy (od, do, weekendy, strefa), zatwierdzający zapasowy (do wyboru osoby z

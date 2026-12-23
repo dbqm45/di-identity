@@ -941,7 +941,7 @@ async function channelsSetup(over: Partial<ChannelsState> = {}, roles = ['di-adm
   acme.find((p) => p.id === 'p-ola')!.roles.push('di-decision:editor');
   acme.push({ id: 'p-marek', name: 'Marek Test', email: 'marek@acme.test', roles: ['di-channels:viewer'], legacyRoles: [] });
   const { session } = await signIn(t.app, t.issuer);
-  const open = () => t.app.inject({ url: '/admin/o/acme/channels', headers: { cookie: session! } });
+  const open = (query = '') => t.app.inject({ url: `/admin/o/acme/channels${query}`, headers: { cookie: session! } });
   return { ...t, channels, session: session!, open };
 }
 
@@ -1085,6 +1085,19 @@ test('CH-08: the environment\'s workspace is named as such and can be moved to t
   assert.match(res.body, /Move it to the console/);
   assert.doesNotMatch(res.body, /Disconnect Slack/);
   assert.equal((await app.inject({ url: '/admin/o/acme/channels/slack/disconnect', headers: { cookie: session } })).statusCode, 404);
+});
+
+test('CH-10: back from Slack, DI Channels\' result code shows as a fixed notice; an unknown code or any other text shows nothing', async () => {
+  const { open } = await channelsSetup();
+  const said = async (query: string) => /<p data-notice="slack" role="status">(.*?)<\/p>/.exec((await open(query)).body)?.[1];
+  assert.match((await said('?slack=connected'))!, /dis-pill--ok.*Slack connected.*DI Channels now uses this Slack workspace for your organization\./);
+  assert.match((await said('?slack=cancelled'))!, /dis-pill--neutral.*The installation was cancelled in Slack\./);
+  assert.match((await said('?slack=failed'))!, /dis-pill--problem.*finds the reason in its log/);
+  assert.match((await said('?slack=other_organization'))!, /already connected to another organization in the suite/);
+  assert.match((await said('?slack=taken'))!, /dis-pill--waiting.*disconnect it here first/);
+  for (const q of ['', '?slack=', '?slack=%3Cscript%3E', '?slack=toString', '?slack=__proto__', '?slack=connected&slack=failed']) assert.equal(await said(q), undefined, q);
+  const viewer = await channelsSetup({}, ['di-admin:admin']);
+  assert.match((await viewer.open('?slack=cancelled')).body, /data-notice="slack"/, 'the notice is for anyone who may open the page');
 });
 
 test('CH-09: refusals: no DI Channels admin, DI Channels off or not set up for OAuth, its refusal to disconnect, a form from elsewhere', async () => {
