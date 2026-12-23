@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.50] - 2026-12-23
+
+### Added
+
+- **admin:** connect and disconnect Slack from the Channels page (#63)
+
 ## [0.1.49] - 2026-12-18
 
 ### Added
