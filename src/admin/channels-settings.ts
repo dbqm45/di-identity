@@ -1,6 +1,6 @@
 import { appUrlVariable, safeBaseUrl } from './apps.ts';
 import { MIN_SECRET_LENGTH } from './connection-states.ts';
-import { signedStateClient, type StateClient } from './signed-state.ts';
+import { signedRequest, signedStateClient, type SignedOptions, type StateClient } from './signed-state.ts';
 
 /**
  * AC4 (docs/plan-admin-console-ac4.md): DI Channels' notification rules, read and changed from the console through
@@ -39,7 +39,15 @@ export interface ChannelsState {
   managed: Field[];
   editable: boolean;
   reason?: string;
-  slack: { state: 'connected' | 'expired' | 'error' | 'unknown'; team?: string; missing_scopes: string[] };
+  slack: {
+    state: 'connected' | 'expired' | 'error' | 'unknown';
+    team?: string;
+    missing_scopes: string[];
+    /** Contract 0.43.0: the workspace comes from DI Channels' environment or was connected from this console. */
+    source?: 'env' | 'console';
+    connected_at?: string;
+    connected_by?: Person;
+  };
   history: { at: string; by: string; what: string }[];
 }
 export type ChannelsUpdate = { settings: Omit<ChannelsSettings, 'updated_at'>; base: string | null; by: Person; what: string };
@@ -101,8 +109,12 @@ export function parseChannelsState(value: unknown, organization: string): { stat
   if (value.reason !== undefined && !isText(value.reason, 0, 300)) return { problem: 'reason' };
   const slack = value.slack;
   if (
-    !isObject(slack) || extra(slack, ['state', 'team', 'missing_scopes']) !== undefined || !['connected', 'expired', 'error', 'unknown'].includes(slack.state as string)
+    !isObject(slack) || extra(slack, ['state', 'team', 'missing_scopes', 'source', 'connected_at', 'connected_by']) !== undefined
+    || !['connected', 'expired', 'error', 'unknown'].includes(slack.state as string)
     || (slack.team !== undefined && !isText(slack.team, 1, 120))
+    || (slack.source !== undefined && slack.source !== 'env' && slack.source !== 'console')
+    || (slack.connected_at !== undefined && !(typeof slack.connected_at === 'string' && STAMP.test(slack.connected_at)))
+    || (slack.connected_by !== undefined && !isPerson(slack.connected_by))
     || !Array.isArray(slack.missing_scopes) || slack.missing_scopes.length > 30 || !slack.missing_scopes.every((s) => typeof s === 'string' && SCOPE.test(s))
   ) return { problem: 'slack' };
   const history = value.history;
@@ -115,13 +127,64 @@ export function parseChannelsState(value: unknown, organization: string): { stat
   return { state: value as unknown as ChannelsState };
 }
 
-export type ChannelsClient = StateClient<ChannelsState, ChannelsUpdate>;
+/**
+ * DI Channels answers 404 for an organization it does not serve: one with no Slack workspace connected (step 1 of
+ * dbqm45/di-channels docs/plan-wielodostepnosc.md). The page then offers to connect one.
+ */
+export const NOT_SERVED = 'DI Channels has no Slack workspace for this organization';
+export const SLACK_INSTALL_PATH = '/api/suite/slack-install';
+const INSTALL_URL = /^https:\/\/slack\.com\/oauth\/v2\/authorize\?/;
 
-export function channelsSettingsClient(options: { base: string; secret: string; fetchImpl?: typeof fetch; now?: () => number; timeoutMs?: number }): ChannelsClient {
-  return signedStateClient(
-    { path: CHANNELS_SETTINGS_PATH, app: 'DI Channels', notOffered: 'DI Channels does not offer its settings to the console', parse: parseChannelsState },
+/** Where the console sends the admin to install the app in Slack (`$defs.install`), valid until `expires_at`. */
+export interface SlackInstall {
+  organization: string;
+  install_url: string;
+  expires_at: string;
+}
+/** DI Channels' answer to connecting or disconnecting Slack: done, refused with its own short reason, or no usable answer. */
+export type SlackAnswer<T> = { ok: T } | { refused: number; reason: string } | { unavailable: string };
+
+export function parseInstall(value: unknown, organization: string): SlackInstall | null {
+  if (!isObject(value) || extra(value, ['organization', 'install_url', 'expires_at']) !== undefined) return null;
+  if (value.organization !== organization) return null;
+  if (typeof value.install_url !== 'string' || value.install_url.length > 2000 || !INSTALL_URL.test(value.install_url)) return null;
+  if (typeof value.expires_at !== 'string' || !STAMP.test(value.expires_at)) return null;
+  return value as unknown as SlackInstall;
+}
+
+export interface ChannelsClient extends StateClient<ChannelsState, ChannelsUpdate> {
+  /** POST: an install address for this organization, signed for the person (contract 0.43.0). */
+  connectSlack(organization: string, by: Person): Promise<SlackAnswer<SlackInstall>>;
+  /** DELETE: the workspace connected from the console is disconnected and its token revoked. */
+  disconnectSlack(organization: string): Promise<SlackAnswer<true>>;
+}
+
+/** DI Channels' reason in a refusal (`{ error }`), kept only when it is a short plain text. */
+const reasonOf = (value: unknown) => {
+  const e = isObject(value) ? value.error : undefined;
+  return typeof e === 'string' && e.length <= 300 && !/[<>]/.test(e) ? e : '';
+};
+
+export function channelsSettingsClient(options: SignedOptions): ChannelsClient {
+  const state = signedStateClient<ChannelsState, ChannelsUpdate>(
+    { path: CHANNELS_SETTINGS_PATH, app: 'DI Channels', notOffered: NOT_SERVED, parse: parseChannelsState },
     options,
   );
+  const install = async <T>(method: 'POST' | 'DELETE', organization: string, body: string, done: (status: number, value: unknown) => T | null): Promise<SlackAnswer<T>> => {
+    const got = await signedRequest(options, 'DI Channels', method, SLACK_INSTALL_PATH, organization, body);
+    if ('unavailable' in got) return got;
+    const ok = done(got.status, got.value);
+    if (ok !== null) return { ok };
+    if (got.status === 200 || got.status === 204) return { unavailable: 'invalid answer (install)' };
+    if (got.status === 401) return { unavailable: 'signature refused' };
+    return { refused: got.status, reason: reasonOf(got.value) };
+  };
+  return {
+    ...state,
+    connectSlack: (organization, by) =>
+      install('POST', organization, JSON.stringify({ by }), (status, value) => (status === 200 ? parseInstall(value, organization) : null)),
+    disconnectSlack: (organization) => install('DELETE', organization, '', (status) => (status === 204 ? true : null)),
+  };
 }
 
 /** The time zones offered in the form (the browser's own list is not available without script); others typed by hand. */

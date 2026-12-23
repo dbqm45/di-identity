@@ -237,8 +237,22 @@ otwarciu strony i nie ma kopii.
   `CONNECTIONS_SECRET_DI_CHANNELS`; ta sama wartość w DI Channels jako `SUITE_ADMIN_SECRET`). Żądania `GET`/`PUT
   <adres>/api/suite/channels-settings?organization=<alias>`, podpisane jak przy Operating model (kontrakt 0.37.0,
   `contract/channels-settings.schema.json`); te same limity (3 s, bez przekierowań, 256 KB, sprawdzenie schematem).
-- Na górze stan instalacji w Slacku (przestrzeń, token odrzucony przez Slacka, uprawnienia z manifestu, których token
-  nie ma) z linkiem do ponownej instalacji; token zostaje w środowisku DI Channels.
+- Na górze stan instalacji w Slacku: przestrzeń, token odrzucony przez Slacka, uprawnienia z manifestu, których token
+  nie ma, i skąd przestrzeń pochodzi (kontrakt 0.43.0, `slack.source`):
+  - ze środowiska DI Channels (`SLACK_BOT_TOKEN`): link do ponownej instalacji w Slacku i przycisk „Move it to the
+    console” (ta sama przestrzeń zainstalowana z konsoli, token trzyma wtedy DI Channels);
+  - z konsoli: kto i kiedy ją podłączył, „Connect Slack again” przy wygasłym tokenie lub brakujących uprawnieniach
+    oraz „Disconnect Slack” (strona potwierdzenia, potem `DELETE /api/suite/slack-install`, DI Channels unieważnia
+    token);
+  - organizacja, której DI Channels jeszcze nie obsługuje (404 na odczyt ustawień): „Connect Slack” bez zasad.
+- „Connect Slack” (krok 4 planu wielodostępności DI Channels, `docs/plan-wielodostepnosc.md` w dbqm45/di-channels)
+  wysyła podpisane `POST <adres>/api/suite/slack-install?organization=<alias>` z osobą (`by`: imię i id, bez e-maila).
+  DI Channels oddaje adres autoryzacji w Slacku z jednorazowym `state` (10 minut); konsola sprawdza, że to adres
+  `https://slack.com/oauth/v2/authorize?` dla tej organizacji, i pokazuje stronę z linkiem „Continue in Slack”, bo jej
+  polityka treści (`form-action 'self'`) nie pozwala przekierować formularza poza konsolę. Slack wraca do DI Channels,
+  nie do konsoli. Odmowę DI Channels (np. 409 bez `SLACK_CLIENT_ID`) konsola pokazuje z jego krótkim powodem.
+- Podłącza i odłącza tylko osoba z `di-channels:admin` w organizacji, w której DI Channels jest włączony; konsola
+  wpisuje `channels_slack_connect_started` i `channels_slack_disconnected` do Change log (bez tokenu i adresu).
 - Pod nim zasady: godziny ciszy (od, do, weekendy, strefa), zatwierdzający zapasowy (do wyboru osoby z
   `di-decision:editor` albo `di-decision:admin`), obserwowane kanały i osobne przełączniki propozycji problemów i
   decyzji. Pole ustawione w środowisku DI Channels jest tylko do odczytu i konsola go nie wysyła.

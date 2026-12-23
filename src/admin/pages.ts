@@ -599,12 +599,29 @@ export type ChannelsView =
   | { kind: 'not_connected' }
   | { kind: 'off' }
   | { kind: 'unavailable'; reason: string }
+  /** DI Channels serves no Slack workspace for the organization yet: the page offers to connect one. */
+  | { kind: 'not_served'; canEdit: boolean; csrf: string }
   | { kind: 'state'; state: ChannelsState; canEdit: boolean; candidates: ModelPerson[]; csrf: string; timeZones: string[] };
 
 /** Slack's page where the app is reinstalled (a fixed address: the console does not know the app's id). */
 export const SLACK_APPS_URL = 'https://api.slack.com/apps';
 const LABELS: Record<ChannelsField, string> = { quiet_hours: 'Quiet hours', approver: 'Fallback approver', watch: 'Watched channels', suggestions: 'Suggestions' };
 const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+const CHANNELS_ADMIN_ONLY = (org: string) => `Only a person with the admin role of DI Channels (di-channels:admin) in ${escape(org)} connects or disconnects Slack.`;
+/** The button that asks DI Channels for an install address (step 4 of dbqm45/di-channels docs/plan-wielodostepnosc.md). */
+const connectSlack = (org: string, csrf: string, label: string) =>
+  `<form class="inline" method="post" action="/admin/o/${escape(org)}/channels/slack/connect">${csrfField(csrf)}<button type="submit" class="dis-btn--primary">${label}</button></form>`;
+
+/**
+ * After "Connect Slack": the console's policy lets a form go only to the console itself, so the admin goes on to Slack
+ * by a link. The address carries DI Channels' one-time state, valid ten minutes; Slack sends them back to DI Channels.
+ */
+export function slackHandoffBody(org: string, installUrl: string, expiresAt: string): string {
+  return `<h1>Continue in Slack</h1>
+<p>Slack asks you to allow DI Suite in a workspace. Choose the workspace of ${escape(org)}: one workspace belongs to one organization of the suite.</p>
+<p><a class="dis-btn dis-btn--primary" href="${escape(installUrl)}" rel="noopener noreferrer">Continue in Slack</a> <a class="dis-btn" href="/admin/o/${escape(org)}/channels">Cancel</a></p>
+<p class="muted">The link works once, until ${utc(expiresAt)}. Slack then shows DI Channels' page with the result; come back to the Channels page to see the workspace.</p>`;
+}
 
 /**
  * DI Channels' notification rules (AC4, docs/plan-admin-console-ac4.md), read from DI Channels each time (the console
@@ -619,19 +636,36 @@ export function channelsBody(org: string, view: ChannelsView): string {
   }
   if (view.kind === 'off') return `${intro}<p class="muted">DI Channels is off in this organization (<a href="/admin/o/${escape(org)}/apps">Applications</a>).</p>`;
   if (view.kind === 'unavailable') return `${intro}<p class="error">The settings could not be read: ${escape(view.reason)}.</p>`;
+  if (view.kind === 'not_served') {
+    return `${intro}<section class="card" data-section="slack"><h2>Slack</h2><p>${pill('neutral', 'Not connected')} No Slack workspace is connected for ${escape(org)}.</p>
+${view.canEdit ? `<p>${connectSlack(org, view.csrf, 'Connect Slack')}</p><p class="muted">You install the suite's Slack app in your workspace; Slack asks you to allow it. You need to be allowed to install apps in that workspace.</p>` : `<p class="muted">${CHANNELS_ADMIN_ONLY(org)}</p>`}</section>
+<p class="muted">The notification rules appear here once a workspace is connected.</p>`;
+  }
   const { state, canEdit, candidates, csrf } = view;
   const s = state.settings;
   const slack = state.slack;
-  const reinstall = `<a href="${SLACK_APPS_URL}" rel="noopener noreferrer">reinstall the app in Slack</a> (Your apps → the app → Install App → Reinstall to Workspace)`;
+  const fromConsole = slack.source === 'console';
+  const reinstall = fromConsole
+    ? 'connect Slack again'
+    : `<a href="${SLACK_APPS_URL}" rel="noopener noreferrer">reinstall the app in Slack</a> (Your apps → the app → Install App → Reinstall to Workspace)`;
+  const again = fromConsole && canEdit ? `<p>${connectSlack(org, csrf, 'Connect Slack again')}</p>` : '';
   const install = slack.state === 'connected'
     ? `<p>${pill('ok', `Installed${slack.team ? ` in ${slack.team}` : ''}`)}</p>${slack.missing_scopes.length
-      ? `<p>${pill('waiting', 'Permissions missing')} The token lacks ${slack.missing_scopes.map((x) => `<code>${escape(x)}</code>`).join(', ')}: paste the current manifest of DI Channels in the app's settings and ${reinstall}.</p>`
+      ? `<p>${pill('waiting', 'Permissions missing')} The token lacks ${slack.missing_scopes.map((x) => `<code>${escape(x)}</code>`).join(', ')}: ${fromConsole ? '' : 'paste the current manifest of DI Channels in the app\'s settings and '}${reinstall}.</p>${again}`
       : '<p class="muted">The token has every permission DI Channels asks for.</p>'}`
     : slack.state === 'expired'
-      ? `<p>${pill('problem', 'Expired')} Slack no longer accepts the bot token: ${reinstall} and put the new token in SLACK_BOT_TOKEN of DI Channels.</p>`
+      ? `<p>${pill('problem', 'Expired')} Slack no longer accepts the bot token: ${fromConsole ? reinstall : `${reinstall} and put the new token in SLACK_BOT_TOKEN of DI Channels`}.</p>${again}`
       : slack.state === 'error'
         ? `<p>${pill('problem', 'Error')} Slack answered with an error when DI Channels checked the token.</p>`
         : `<p>${pill('neutral', 'No answer')} Slack did not answer DI Channels just now.</p>`;
+  const by = slack.connected_by ? ` by ${escape(slack.connected_by.name)}` : '';
+  const origin = fromConsole
+    ? `<p class="muted">Connected from this console${by}${slack.connected_at ? ` on ${utc(slack.connected_at)}` : ''}.</p>${canEdit
+      ? `<p>${dangerLink(`/admin/o/${escape(org)}/channels/slack/disconnect`, 'Disconnect Slack')}</p>` : `<p class="muted">${CHANNELS_ADMIN_ONLY(org)}</p>`}`
+    : slack.source === 'env'
+      ? `<p class="muted">The workspace is set in DI Channels' environment (SLACK_BOT_TOKEN): its operator changes it there.</p>${canEdit
+        ? `<p>${connectSlack(org, csrf, 'Move it to the console')}</p><p class="muted">Install the app again in the same workspace: DI Channels then keeps its token, and the workspace can be disconnected here.</p>` : ''}`
+      : '';
   const managed = (f: ChannelsField) => state.managed.includes(f);
   const env = '<span class="muted">(set in the environment)</span>';
   const q = s.quiet_hours;
@@ -647,7 +681,7 @@ export function channelsBody(org: string, view: ChannelsView): string {
     ? `<h2>Recent changes</h2><table><thead><tr><th>When (UTC)</th><th>Who</th><th>What</th></tr></thead><tbody>${state.history
       .map((h) => `<tr><td>${escape(h.at.replace('T', ' ').slice(0, 16))}</td><td>${escape(h.by)}</td><td>${escape(h.what)}</td></tr>`).join('')}</tbody></table>`
     : '';
-  const head = `${intro}<section class="card" data-section="slack"><h2>Slack</h2>${install}</section><h2>Notification rules</h2>${table}`;
+  const head = `${intro}<section class="card" data-section="slack"><h2>Slack</h2>${install}${origin}</section><h2>Notification rules</h2>${table}`;
   if (!state.editable) return `${head}<p class="error">They cannot be changed here: ${escape(state.reason ?? 'DI Channels does not allow it')}.</p>${history}`;
   if (!canEdit) return `${head}<p class="muted">Only a person with the admin role of DI Channels (di-channels:admin) in ${escape(org)} changes them here.</p>${history}`;
   if (state.managed.length === 4) return `${head}<p class="muted">Every rule is set in DI Channels' environment.</p>${history}`;

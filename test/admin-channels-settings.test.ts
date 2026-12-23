@@ -52,6 +52,13 @@ test('the checks in code follow the pinned contract, and its example passes', ()
   assert.deepEqual(d.state.properties.managed.items.enum, ['quiet_hours', 'approver', 'watch', 'suggestions']);
   assert.deepEqual(Object.keys(d.update.properties).sort(), ['base', 'by', 'settings', 'what']);
   assert.equal(d.settings.properties.watch.items.pattern, '^C[A-Z0-9]{2,20}$');
+  // Contract 0.43.0: where the workspace comes from, and connecting it from the console.
+  assert.deepEqual(Object.keys(d.state.properties.slack.properties).sort(), ['connected_at', 'connected_by', 'missing_scopes', 'source', 'state', 'team']);
+  assert.deepEqual(d.state.properties.slack.properties.source.enum, ['env', 'console']);
+  assert.deepEqual(Object.keys(d.install_request.properties), ['by']);
+  assert.deepEqual(Object.keys(d.install.properties).sort(), ['expires_at', 'install_url', 'organization']);
+  assert.equal(d.install.properties.install_url.pattern, '^https://slack\\.com/oauth/v2/authorize\\?');
+  assert.equal(d.install.properties.install_url.maxLength, 2000);
   assert.deepEqual(settingsProblems(JSON.parse(readFileSync('contract/examples/channels-settings.json', 'utf8'))), []);
 });
 
@@ -77,6 +84,10 @@ test('DI Channels\' answer must fit $defs.state and name the organization asked'
     [state('acme', { slack: { state: 'fine', missing_scopes: [] } }), 'slack'],
     [state('acme', { slack: { state: 'connected', missing_scopes: ['<b>'] } }), 'slack'],
     [state('acme', { history: [{ at: 'yesterday', by: 'x', what: 'y' }] }), 'history'],
+    [state('acme', { slack: { state: 'connected', missing_scopes: [], source: 'file' } }), 'slack'],
+    [state('acme', { slack: { state: 'connected', missing_scopes: [], connected_at: 'today' } }), 'slack'],
+    [state('acme', { slack: { state: 'connected', missing_scopes: [], connected_by: { name: 'Ola', id: 'p', email: 'o@x' } } }), 'slack'],
+    [state('acme', { slack: { state: 'connected', missing_scopes: [], token: 'xoxb-1' } }), 'slack'],
   ];
   for (const [value, problem] of bad) assert.deepEqual(parseChannelsState(value, 'acme'), { problem }, problem);
 });
@@ -94,9 +105,60 @@ test('GET and PUT are signed over method, path and body; refusals come back with
   next = (res) => json(res, 422, { problems: ['quiet_hours.time_zone is not a known time zone', '<script>'] });
   assert.deepEqual(await client.write('acme', update), { refused: 422, problems: ['quiet_hours.time_zone is not a known time zone'] });
   next = (res) => res.writeHead(404).end();
-  assert.deepEqual(await client.read('acme'), { unavailable: 'DI Channels does not offer its settings to the console' });
+  assert.deepEqual(await client.read('acme'), { unavailable: 'DI Channels has no Slack workspace for this organization' });
   next = (res) => res.writeHead(302, { location: 'https://evil.example' }).end();
   assert.deepEqual(await client.read('acme'), { unavailable: 'redirect refused' });
   assert.deepEqual(await channelsSettingsClient({ base: ch.base, secret: `${SECRET}x` }).read('acme'), { unavailable: 'signature refused' });
   assert.deepEqual(await channelsSettingsClient({ base: 'http://127.0.0.1:9', secret: SECRET }).read('acme'), { unavailable: 'DI Channels could not be reached' });
+});
+
+test('CS-SL1: the Slack state of DI Channels 0.1.20 and later (contract 0.43.0) is read: from the environment or from the console', () => {
+  // DI Channels 0.1.20 sends `source`; a console that refused unknown fields showed "invalid answer (slack)".
+  assert.ok('state' in parseChannelsState(state('acme', { slack: { state: 'connected', team: 'Acme', missing_scopes: [], source: 'env' } }), 'acme'));
+  const fromConsole = { state: 'connected', team: 'Globex', missing_scopes: [], source: 'console', connected_at: '2026-12-23T12:00:00Z', connected_by: { name: 'Ola', id: 'p-ola' } };
+  const read = parseChannelsState(state('globex', { slack: fromConsole }), 'globex');
+  assert.ok('state' in read);
+  assert.deepEqual(read.state.slack, fromConsole);
+});
+
+test('CS-SL2: connecting is a signed POST with the person; the install address must be Slack\'s, for the organization asked', async () => {
+  const good = { organization: 'globex', install_url: 'https://slack.com/oauth/v2/authorize?client_id=1.2&scope=commands&state=v1.x.y', expires_at: '2026-12-23T12:10:00Z' };
+  let next: (res: ServerResponse) => void = (res) => json(res, 200, good);
+  const ch = await fakeChannels((_req, _body, res) => next(res));
+  const client = channelsSettingsClient({ base: ch.base, secret: SECRET, timeoutMs: 200 });
+  const by = { name: 'Ola Nowak', id: 'p-ola' };
+  assert.deepEqual(await client.connectSlack('globex', by), { ok: good });
+  assert.deepEqual(ch.seen[0], { method: 'POST', url: '/api/suite/slack-install?organization=globex', body: JSON.stringify({ by }) });
+  for (const bad of [
+    { ...good, install_url: 'https://evil.example/oauth/v2/authorize?x' },
+    { ...good, install_url: `https://slack.com/oauth/v2/authorize?${'x'.repeat(2000)}` },
+    { ...good, organization: 'acme' },
+    { ...good, expires_at: 'soon' },
+    { ...good, token: 'xoxb-1' },
+  ]) {
+    next = (res) => json(res, 200, bad);
+    assert.deepEqual(await client.connectSlack('globex', by), { unavailable: 'invalid answer (install)' });
+  }
+  next = (res) => json(res, 409, { error: 'connecting Slack from the console is not set up in DI Channels (SLACK_CLIENT_ID)' });
+  assert.deepEqual(await client.connectSlack('globex', by), { refused: 409, reason: 'connecting Slack from the console is not set up in DI Channels (SLACK_CLIENT_ID)' });
+  next = (res) => json(res, 409, { error: '<b>x</b>' });
+  assert.deepEqual(await client.connectSlack('globex', by), { refused: 409, reason: '' }, 'a reason that is not plain text is dropped');
+  next = (res) => res.writeHead(404).end();
+  assert.deepEqual(await client.connectSlack('globex', by), { refused: 404, reason: '' });
+  assert.deepEqual(await channelsSettingsClient({ base: ch.base, secret: `${SECRET}x` }).connectSlack('globex', by), { unavailable: 'signature refused' });
+  assert.deepEqual(await client.connectSlack('Globex', by), { unavailable: 'the organization alias does not fit the contract' });
+});
+
+test('CS-SL3: disconnecting is a signed DELETE; 204 is done, DI Channels\' refusals keep its short reason', async () => {
+  let next: (res: ServerResponse) => void = (res) => res.writeHead(204).end();
+  const ch = await fakeChannels((_req, _body, res) => next(res));
+  const client = channelsSettingsClient({ base: ch.base, secret: SECRET, timeoutMs: 200 });
+  assert.deepEqual(await client.disconnectSlack('globex'), { ok: true });
+  assert.deepEqual(ch.seen[0], { method: 'DELETE', url: '/api/suite/slack-install?organization=globex', body: '' });
+  next = (res) => json(res, 409, { error: "this organization's Slack workspace is set in DI Channels' environment (SLACK_BOT_TOKEN)" });
+  assert.deepEqual(await client.disconnectSlack('acme'), { refused: 409, reason: "this organization's Slack workspace is set in DI Channels' environment (SLACK_BOT_TOKEN)" });
+  next = (res) => json(res, 404, { error: 'the organization has no Slack workspace connected' });
+  assert.deepEqual(await client.disconnectSlack('globex'), { refused: 404, reason: 'the organization has no Slack workspace connected' });
+  next = (res) => json(res, 200, {});
+  assert.deepEqual(await client.disconnectSlack('globex'), { unavailable: 'invalid answer (install)' });
 });
