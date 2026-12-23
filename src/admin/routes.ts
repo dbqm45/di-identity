@@ -4,7 +4,7 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DirectoryError, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, slackResultOf, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
 import { AUTHS, REASON_TEXT, checkBaseUrl, connectionProblems, isModel, stamp, type Auth, type Check, type Listing, type ModelAppClient, type ModelConnection } from './model-connection.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, NOT_SERVED, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
@@ -334,7 +334,10 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states ?? {}, now())));
     }
     if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(found.session, org))));
-    if (section === 'channels') return html(reply, 200, page(ctx, channelsBody(org, await channelsView(found.session, org))));
+    if (section === 'channels') {
+      const result = slackResultOf((request.query as Record<string, unknown>).slack);
+      return html(reply, 200, page(ctx, channelsBody(org, await channelsView(found.session, org), result)));
+    }
     if (section === 'model') return html(reply, 200, page(ctx, modelBody(org, await modelView(found.session, org))));
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };
