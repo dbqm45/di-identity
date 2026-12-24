@@ -117,7 +117,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
 6. **Domena firmy (D4).** Na stronie **Sign-in**: dodanie domeny, rekord TXT do wpisania w DNS, „Check”, usunięcie
    nieużywanej domeny. Do Keycloak trafia dopiero potwierdzona. Nowa migracja na oczekujące domeny; odmowa dla domeny
    zajętej nie mówi, przez kogo. Domeny ustawione przez `org create` zostają bez zmian.
-7. **Zaproszenie pierwszego administratora.** Polecenie `org invite-admin <alias>` wypisuje jednorazowy link z rolą
+7. **Zaproszenie pierwszego administratora.** Zrobione 2026-12-24 (`inviteFirstAdmin` w `src/admin/owner-invitation.ts`,
+   `test/owner-invitation.test.ts`). Polecenie `org invite-admin <alias>` wypisuje jednorazowy link z rolą
    `di-admin:admin`. Osoba loguje się raz i od razu jest administratorem, a wiersz 3 przeglądu znika. Etap 2, krok 1.
 8. **Model dla wielu firm (I3, D6).** Najpierw osobny plan z wynikiem sprawdzenia aplikacji, potem kroki w każdej z nich.
    Zmiana w realmie tylko przez `suite.json` i `configure`.

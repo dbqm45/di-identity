@@ -6,6 +6,7 @@
  *   npm run identity -- secrets --env-file <path>                 # client secrets into an env file (never printed)
  *   npm run identity -- org create <alias> "<name>" [<domain>]
  *   npm run identity -- org add-member <alias> <e-mail | user name | sub>
+ *   npm run identity -- org invite-admin <alias>                 # one-time link for the first administrator (7 days)
  *   npm run identity -- role grant <client>:<role> <e-mail | user name | sub> --org <alias>   # e.g. di-release-control:admin
  *   npm run identity -- role revoke <client>:<role> <e-mail | user name | sub> --org <alias>  # in that organization only
  *   npm run identity -- roles migrate [apply]        # realm-wide roles → each organization's role groups (dry run without apply)
@@ -15,11 +16,15 @@
  *   npm run identity -- agent disable-all --org <alias>          # kill switch of the organization (AN6)
  *
  * Environment: KEYCLOAK_URL (internal, e.g. http://keycloak:8080), KEYCLOAK_ADMIN_USERNAME, KEYCLOAK_ADMIN_PASSWORD;
- * for configure also GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and REDIRECT_<CLIENT_ID> (see .env.example).
+ * for configure also GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and REDIRECT_<CLIENT_ID> (see .env.example); for
+ * org invite-admin also DATABASE_URL, DATABASE_SSL (the service's database) and ADMIN_PUBLIC_URL (the console's address).
  */
 import { readFileSync } from 'node:fs';
 import { keycloakAdmin } from './keycloak/admin.ts';
-import { createAgent, createOrganization, disableOrganizationAgents, listAgents, setAgentEnabled } from './keycloak/agents.ts';
+import { createAgent, createOrganization, disableOrganizationAgents, listAgents, organizationByAlias, setAgentEnabled } from './keycloak/agents.ts';
+import { inviteFirstAdmin } from './admin/owner-invitation.ts';
+import { postgresAdminStore } from './admin/store.ts';
+import { createPool } from './db/pool.ts';
 import { configure, loadSuite } from './keycloak/configure.ts';
 import { addMember } from './keycloak/people.ts';
 import { grantOrgRole, revokeOrgRole } from './keycloak/org-roles.ts';
@@ -81,6 +86,27 @@ async function main(argv: string[]): Promise<void> {
     if (!alias || !who) throw new Error('usage: org add-member <alias> <e-mail | user name | sub>');
     const added = await addMember(admin, { realm: suite.realm, organization: alias, who });
     console.log(added ? `✓ ${who} added to ${alias}` : `✓ ${who} already is a member of ${alias}`);
+    return;
+  }
+  if (area === 'org' && action === 'invite-admin') {
+    // Step 7 of docs/plan-administrator-firmy.md: the person signs in once and is the organization's administrator.
+    const [alias] = positional;
+    if (!alias) throw new Error('usage: org invite-admin <alias>');
+    const pool = createPool({ databaseUrl: need('DATABASE_URL'), databaseSsl: process.env.DATABASE_SSL !== 'false' });
+    try {
+      const made = await inviteFirstAdmin({
+        store: postgresAdminStore(pool),
+        organization: alias,
+        publicUrl: process.env.ADMIN_PUBLIC_URL,
+        organizationExists: (a) => organizationByAlias(admin, suite.realm, a),
+      });
+      // The link is shown only here, once, like the console's own invitation links; it is not kept anywhere.
+      console.log(`✓ invitation for the first administrator of ${alias} (di-admin:admin), one use, until ${made.expiresAt.toISOString()}:`);
+      console.log(made.link);
+      console.log('  Send it to that person. Anyone else signing in with it becomes the administrator; an administrator of the organization can revoke it under Invitations.');
+    } finally {
+      await pool.end();
+    }
     return;
   }
   if (area === 'role' && (action === 'grant' || action === 'revoke')) {

@@ -125,8 +125,15 @@ więc sekret klienta `di-identity` trzeba chronić jak hasło administratora Key
 
 Włączenie: `ADMIN_CLIENT_SECRET` (albo `SUITE_CLIENT_SECRET_DI_ADMIN` z `secrets`), `KEYCLOAK_URL`, sekret
 `di-identity`; w realmie adres `REDIRECT_DI_ADMIN=<ADMIN_PUBLIC_URL>/*` przed `configure`. Lokalnie:
-`http://127.0.0.1:3200/admin`. Pierwszego administratora organizacji nadaje się poleceniem:
-`npm run identity -- role grant di-admin:admin <osoba> --org <alias>`.
+`http://127.0.0.1:3200/admin`. Pierwszego administratora organizacji właściciel zaprasza poleceniem
+`npm run identity -- org invite-admin <alias>` ([plan](docs/plan-administrator-firmy.md), krok 7). Polecenie wypisuje
+jednorazowy link z rolą `di-admin:admin`, ważny 7 dni. Osoba loguje się nim raz przez suitę i od razu jest
+administratorem tej organizacji. Nie trzeba jej wcześniej dodawać ani nadawać roli. Link jest zwykłym zaproszeniem
+konsoli z autorem „Suite owner”, więc w bazie zostaje tylko jego skrót, a administrator organizacji widzi go na stronie
+Invitations i może go odwołać. W odróżnieniu od zaproszeń osób nie zależy od tego, czy autor jest administratorem,
+bo organizacja go jeszcze nie ma. Polecenie potrzebuje bazy usługi (`DATABASE_URL`, `DATABASE_SSL`) i adresu konsoli
+(`ADMIN_PUBLIC_URL`). Dawna droga (`org add-member` po pierwszym logowaniu i
+`role grant di-admin:admin <osoba> --org <alias>`) działa dalej.
 
 ### Zaproszenia linkiem (AC1b.1)
 
@@ -355,6 +362,7 @@ Uruchamiane na maszynie z Keycloak, wobec adresu wewnętrznego (`KEYCLOAK_URL`);
 ```sh
 docker compose run --rm admin configure
 docker compose run --rm admin org create acme "Acme" acme.com
+docker compose run --rm admin org invite-admin acme                 # link dla pierwszego administratora
 docker compose run --rm admin org add-member acme ola@acme.com      # po pierwszym logowaniu osoby
 docker compose run --rm admin role grant di-release-control:admin ola@acme.com --org acme
 docker compose run --rm admin role revoke di-release-control:admin ola@acme.com --org acme

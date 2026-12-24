@@ -53,6 +53,9 @@ services:
     env_file: .env
     environment:
       KEYCLOAK_URL: http://keycloak:8080
+      # org invite-admin writes the invitation to the service's database; ADMIN_PUBLIC_URL comes from .env.
+      DATABASE_URL: postgres://identity:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/identity
+      DATABASE_SSL: "false"
     entrypoint: ["node", "src/cli.ts"]
     volumes:
       - ./agent-keys:/app/agent-keys:ro

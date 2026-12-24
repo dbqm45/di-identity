@@ -4,6 +4,8 @@ import { createPool } from '../src/db/pool.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { postgresEventStore } from '../src/events/store.ts';
 import { postgresAdminStore } from '../src/admin/store.ts';
+import { createHash } from 'node:crypto';
+import { SUITE_OWNER, inviteFirstAdmin } from '../src/admin/owner-invitation.ts';
 import { event } from './helpers.ts';
 import { modelStoreScenario } from './model-store-scenario.ts';
 import { organizationStoreScenario } from './organization-store-scenario.ts';
@@ -64,6 +66,23 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
     await modelStoreScenario(admin);
     // Two organizations side by side (docs/plan-administrator-firmy.md, step 1).
     await organizationStoreScenario(admin);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('the suite owner\'s link for the first administrator is stored like any invitation (step 7)', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
+  const pool = createPool({ databaseUrl: url!, databaseSsl: false });
+  try {
+    await runMigrations(pool);
+    const admin = postgresAdminStore(pool);
+    const made = await inviteFirstAdmin({ store: admin, organization: 'owner-db', publicUrl: 'https://identity.example.com', organizationExists: async () => {} });
+    const token = made.link.split('/').at(-1)!;
+    const stored = await admin.invitationByHash(createHash('sha256').update(token).digest('hex'));
+    assert.deepEqual([stored?.organization, stored?.roles, stored?.createdBySub, stored?.usedAt], ['owner-db', ['di-admin:admin'], SUITE_OWNER.sub, null]);
+    const { rows } = await pool.query('SELECT count(*)::int AS n FROM admin_invitations WHERE token_hash = $1', [token]);
+    assert.equal(rows[0].n, 0, 'never the token itself');
+    assert.deepEqual((await admin.latest('owner-db', 5)).map((e) => [e.actorName, e.kind]), [[SUITE_OWNER.name, 'invitation_created']]);
   } finally {
     await pool.end();
   }

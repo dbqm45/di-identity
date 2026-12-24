@@ -12,6 +12,7 @@ import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, ty
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
 import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp, unavailableIn } from './packages.ts';
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
+import { SUITE_OWNER } from './owner-invitation.ts';
 
 /**
  * The admin console, stage AC1 (docs/plan-admin-console.md): people of the admin's organizations, their product
@@ -201,9 +202,13 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
 
   const isOpen = (i: Invitation) => !i.usedAt && !i.revokedAt && i.expiresAt.getTime() > now();
   const GONE = 'This invitation was already used, revoked or has expired. Ask the administrator for a new link.';
-  /** Why an invitation cannot be taken now, or null: it is over, or its author no longer administers the organization. */
+  /**
+   * Why an invitation cannot be taken now, or null: it is over, or its author no longer administers the organization.
+   * The suite owner's link for the first administrator (`org invite-admin`, step 7) has no such author to check.
+   */
   const cannotJoin = async (request: FastifyRequest, invitation: Invitation | null): Promise<{ status: number; message: string } | null> => {
     if (!invitation || !isOpen(invitation)) return { status: 410, message: GONE };
+    if (invitation.createdBySub === SUITE_OWNER.sub) return null;
     try {
       return (await input.directory.administers(invitation.organization, invitation.createdBySub)) ? null : { status: 410, message: GONE };
     } catch (err) {
@@ -380,7 +385,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
   const invitationsPage = async (session: AdminSession, org: string, created?: string) => {
     const invitations = await input.store.invitations(org);
     const authors = [...new Set(invitations.filter(isOpen).map((i) => i.createdBySub))];
-    const still = await Promise.all(authors.map((sub) => sub === session.sub || input.directory.administers(org, sub).catch(() => true)));
+    const still = await Promise.all(authors.map((sub) => sub === session.sub || sub === SUITE_OWNER.sub || input.directory.administers(org, sub).catch(() => true)));
     return invitationsBody(org, invitations, (await onIn(org)).products, session.csrf, new Date(now()), new Set(authors.filter((_, i) => !still[i])), created);
   };
 
