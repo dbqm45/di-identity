@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.52] - 2026-12-24
+
+### Fixed
+
+- **admin:** end console access when the admin role is taken away (#67)
+
 ## [0.1.51] - 2026-12-23
 
 ### Added
