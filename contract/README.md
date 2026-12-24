@@ -4,7 +4,20 @@ Schematy i zasady wspólne dla aplikacji suity: pdi, tf, ci_for_sdlc, ShipScope 
 Wersjonowany wg SemVer 2.0.0 w [`contract.json`](contract.json); zmiana niezgodna wstecz podnosi wersję główną
 (w 0.x — drugą liczbę). Odbiorca zdarzeń przypina wersję przez pole `contract_version`.
 
-Wersja: `0.43.0`. Historia: 0.43.0 — podłączanie przestrzeni Slacka z konsoli suity w `channels-settings` (krok 3
+Wersja: `0.44.1`. Historia: 0.44.1 — poprawka opisu `auth` w
+[`model-connection.schema.json`](model-connection.schema.json), kształt bez zmian, krok 8a
+[planu modelu AI dla wielu firm](https://github.com/dbqm45/di-identity/blob/main/docs/plan-model-wielu-firm.md): przy
+`suite_token` token klienta modelu dla jednej organizacji (`scope=model-gateway-<alias>`, odbiorca
+`di-model-gateway:<alias>`, wspólny `di-model-gateway` do końca przejścia); przy `app_key` klucz instalacji tylko
+dla organizacji suity, dla innej `no_key`. 0.44.0 — opcjonalne pole `organization` w kopercie zdarzenia
+([`event.schema.json`](event.schema.json)), krok 6
+[planu wielu organizacji DI Decision](https://github.com/dbqm45/pdi/blob/main/docs/plan-wielodostepnosc.md): alias
+organizacji w usłudze tożsamości suity, w której zaszło zdarzenie (kształt jak `organization` incydentu); bez pola
+zdarzenie należy do organizacji domyślnej odbiorcy, jak dotąd; odbiorca wielu organizacji zapisuje je tylko w tej
+organizacji i tylko z podpisem ważnym dla niej, inne odrzuca bez zapisu i bez aliasów innych organizacji w odpowiedzi;
+para `id` i `organization` jest kluczem deduplikacji; nadawca wysyła pole dopiero do odbiorcy z przypiętym 0.44.0
+(starszy odrzuca nieznane pole); zgodne wstecz;
+0.43.0 — podłączanie przestrzeni Slacka z konsoli suity w `channels-settings` (krok 3
 [planu wielu organizacji DI Channels](https://github.com/dbqm45/di-channels/blob/main/docs/plan-wielodostepnosc.md)):
 `POST`/`DELETE /api/suite/slack-install?organization=<alias>` (`$defs.install_request` → `$defs.install`: adres
 instalacji w Slacku, ważny 10 minut, jednorazowy; DELETE odłącza przestrzeń podłączoną z konsoli), w `state.slack`
