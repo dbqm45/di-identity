@@ -6,6 +6,7 @@ import { postgresEventStore } from '../src/events/store.ts';
 import { postgresAdminStore } from '../src/admin/store.ts';
 import { event } from './helpers.ts';
 import { modelStoreScenario } from './model-store-scenario.ts';
+import { organizationStoreScenario } from './organization-store-scenario.ts';
 
 // Runs against a real Postgres when TEST_DATABASE_URL is set (CI sets it); skipped otherwise.
 const url = process.env.TEST_DATABASE_URL;
@@ -61,6 +62,8 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
     assert.deepEqual(await admin.appsOff('globex'), ['sprintdeck']);
     // The organization's model connection (AN14 step 2).
     await modelStoreScenario(admin);
+    // Two organizations side by side (docs/plan-administrator-firmy.md, step 1).
+    await organizationStoreScenario(admin);
   } finally {
     await pool.end();
   }

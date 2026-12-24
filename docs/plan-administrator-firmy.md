@@ -89,7 +89,8 @@ się to potrzebne, praca staje do decyzji właściciela.
 
 Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, potem kod.
 
-1. **Test izolacji i test jednej organizacji.** Bez zmiany działania.
+1. **Test izolacji i test jednej organizacji.** Bez zmiany działania. Zrobione 2026-12-24
+   (`test/admin-isolation.test.ts`, `test/organization-store-scenario.ts`, katalog konsoli w `test/keycloak.test.ts`).
    - Dwie organizacje, administrator tylko `acme`. Test bierze wszystkie zarejestrowane trasy `/admin/o/:org/…`, więc
      nowa trasa bez sprawdzenia organizacji nie przejdzie. Każda dla `globex`: 404, bez nazw, osób i ustawień `globex`
      w odpowiedzi i bez zmiany w danych.
