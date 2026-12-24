@@ -12,6 +12,7 @@ interface Named {
   id: string;
   name?: string;
   username?: string;
+  enabled?: boolean;
 }
 
 /** The group name of a product role: the role itself, `<client>:<role>`. */
@@ -79,15 +80,23 @@ export async function revokeOrgRole(admin: Admin, input: { realm: string; organi
   await revokeMemberRole(admin, { realm: input.realm, orgId: org.id, userId: person.id, role: input.role });
 }
 
+/** Whether an enabled member of the organization holds the role there now (one group read, not every role). */
+export async function holdsMemberRole(admin: Admin, input: { realm: string; orgId: string; userId: string; role: string }): Promise<boolean> {
+  const group = (await roleGroups(admin, input.realm, input.orgId)).get(roleGroupName(input.role));
+  return Boolean(group && (await groupMembers(admin, input.realm, input.orgId, group)).enabled.has(input.userId));
+}
+
 /** Members of one group, read in pages; `complete` is false past GROUP_MEMBERS_MAX. */
-async function groupMembers(admin: Admin, realm: string, orgId: string, groupId: string): Promise<{ ids: string[]; complete: boolean }> {
+async function groupMembers(admin: Admin, realm: string, orgId: string, groupId: string): Promise<{ ids: string[]; enabled: Set<string>; complete: boolean }> {
   const ids: string[] = [];
+  const enabled = new Set<string>();
   for (let first = 0; first < GROUP_MEMBERS_MAX; first += 500) {
     const page = await admin.call<Named[]>('GET', `/${realm}/organizations/${orgId}/groups/${groupId}/members?first=${first}&max=500&briefRepresentation=true`);
     ids.push(...page.map((m) => m.id));
-    if (page.length < 500) return { ids, complete: true };
+    for (const m of page) if (m.enabled) enabled.add(m.id);
+    if (page.length < 500) return { ids, enabled, complete: true };
   }
-  return { ids, complete: false };
+  return { ids, enabled, complete: false };
 }
 
 /** Who holds each product role in the organization through its groups: role → user ids. */

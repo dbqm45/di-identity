@@ -77,10 +77,18 @@ export function fakeDirectory() {
   const agentRoles = new Map<string, string[]>([['agent-tomasz-acme', ['di-release:viewer', 'di-decision:viewer']], ['agent-x-globex', ['di-release:viewer']]]);
   const all = () => [...people.values()].flat();
   const grantLog: string[] = [];
+  /** Each question whether a person still administers an organization; `down`: Keycloak does not answer it. */
+  const standingAsked: string[] = [];
+  const down = { value: false };
   const domains = new Map([['acme', ['acme.test']], ['globex', ['globex.test']]]);
   const providers = new Map<string, { alias: string; kind: 'oidc' | 'saml'; issuer: string; clientId: string; metadataUrl: string; domain: string; secret: string }>();
   const directory: Directory = {
     async people(org) { return structuredClone(people.get(org) ?? []); },
+    async administers(org, id) {
+      standingAsked.push(`${org} ${id}`);
+      if (down.value) throw new Error('connect ECONNREFUSED keycloak:8080');
+      return Boolean(people.get(org)?.find((p) => p.id === id)?.roles.includes('di-admin:admin'));
+    },
     async add(org, email) {
       const p = known.get(email);
       if (!p) throw new Error('no person with this e-mail has signed in to the suite yet');
@@ -131,7 +139,7 @@ export function fakeDirectory() {
     async removeProvider(org) { return providers.delete(org); },
     async setAgent(clientId, enabled) { for (const list of agents.values()) for (const a of list) if (a.clientId === clientId) a.enabled = enabled; },
   };
-  return { directory, people, agents, providers, grantLog };
+  return { directory, people, agents, providers, grantLog, standingAsked, down };
 }
 
 export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[]; onRoute?: (route: { method: string | string[]; url: string }) => void } = {}) {

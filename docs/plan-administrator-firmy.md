@@ -98,15 +98,16 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    - Listy, dziennik, zaproszenia, wyłączone aplikacje i połączenie z modelem `acme` nie zawierają niczego z `globex`;
      także na Postgresie (`test/db.test.ts`).
    - Jedna organizacja: te same strony, włączone aplikacje i cała droga od logowania do przyjętego zaproszenia jak dziś.
-2. **Odebrane uprawnienie kończy się od razu (I1).** Każda zmiana czyta rolę `di-admin:admin` w tej organizacji na nowo,
+2. **Odebrane uprawnienie kończy się od razu (I1).** Zrobione 2026-12-24 (`standing` w `src/admin/routes.ts`,
+   `test/admin-standing.test.ts`). Każda zmiana czyta rolę `di-admin:admin` w tej organizacji na nowo,
    a otwarcie strony najwyżej 60 s po poprzednim odczycie. Sesja może tylko stracić uprawnienia, nigdy zyskać; gdy
    Keycloak nie odpowiada, konsola odmawia. Link zaproszenia przestaje działać, gdy jego autor nie jest już
    administratorem.
 3. **Dodawanie po e-mailu w granicach organizacji (I2, D1).** Test także na prawdziwym Keycloak.
 4. **Aplikacje dostępne dla firmy (D2, D3).** `singleOrganization` i `SUITE_ORGANIZATION`. Niedostępnej aplikacji nie da
    się włączyć, nadać w niej roli ani do niej zaprosić, a strona Applications mówi dlaczego. Znika też z listy
-   `GET /api/suite/applications` (kształt odpowiedzi bez zmian). Przy okazji poprawka: po utworzeniu zaproszenia
-   formularz pokazuje też role wyłączonych aplikacji, bo dostaje pełną listę (`input.products` w trasie `invitations`).
+   `GET /api/suite/applications` (kształt odpowiedzi bez zmian).
+   (Formularz po utworzeniu zaproszenia pokazywał też role wyłączonych aplikacji; poprawione w kroku 2.)
 5. **Pierwsze kroki.** Na stronie startowej administratora lista liczona ze stanu organizacji, bez nowej tabeli: drugi
    administrator, zaproszenie zespołu, aplikacje, logowanie firmy, model, Slack; każdy z linkiem i stanem. Pokazuje tylko
    to, co firma może zrobić, a przy zaproszeniu uprzedza o Test users (D7). Znika, gdy wszystko jest gotowe.
