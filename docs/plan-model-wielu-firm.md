@@ -72,20 +72,32 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
 - **8b. DI Channels:** token z `scope=model-gateway-<organizacja>` w `SuiteModel` każdej organizacji, osobno dla każdej
   w pamięci. `DI_CHANNELS_AI_GATEWAY_KEY` tylko dla `SUITE_ORGANIZATION`, a dla innej `no_key`. Test: dwie
   organizacje, każda dostaje token tylko ze swoim odbiorcą, a klucz nie wychodzi pod adres drugiej. Ten krok jest
-  pilny: DI Channels obsługuje wiele organizacji już dziś.
+  pilny: DI Channels obsługuje wiele organizacji już dziś. Zrobione 2026-12-24 (dbqm45/di-channels#42, DI Channels
+  0.1.24 na produkcji).
 - **8c. DI Definition:** to samo w kroku 5 jej planu wielodostępności (osobny `SuiteModel` na organizację).
 - **8d. DI Decision:** to samo, gdy DI Decision obsłuży wiele organizacji. Token wydaje odbiornik pdi dla organizacji
   przebiegu.
 - **8e. DI Quality:** serwer wydaje `gateway_token` z `scope=model-gateway-<organizacja>` tej organizacji, którą
   `GET /api/v1/model` już wybrał (`gatewayToken(organization)` w `src/quality/model-gateway.ts`, osobno w pamięci dla
   każdej). `qa` według M4. Test w `model-api.test.ts`: dwie organizacje dostają tokeny z różnymi odbiorcami.
-- **8f. Przejście i włączenie:** gateway organizacji suity przechodzi na swojego odbiorcę. `configure` zdejmuje
-  wspólny `di-model-gateway` z klientów modelu (M2). Konsola zaczyna proponować model drugiej organizacji. Kroki 8b–8e
-  muszą być wtedy na produkcji, bo aplikacja bez zakresu dostanie token, którego żaden gateway już nie przyjmie (bez
-  wycieku, ale AI tej aplikacji przestaje działać).
+- **8f. Przejście i włączenie:** `configure` zdejmuje wspólny `di-model-gateway` z klientów modelu (M2). Konsola
+  zaczyna proponować model drugiej organizacji. Kroki 8b–8e muszą być wtedy na produkcji, bo aplikacja bez zakresu
+  dostanie token, którego żaden gateway już nie przyjmie (bez wycieku, ale AI tej aplikacji przestaje działać).
+  Organizacja suity nie ma dziś połączenia z modelem (konsola 2026-12-24: „Model from: nowhere”), więc żaden gateway
+  nie musi przechodzić na nowego odbiorcę.
+- **8g. Gateway organizacji `di`** (decyzja właściciela 2026-12-24: do tego czasu AI w `di` zostaje wyłączone). Gateway
+  tylko organizacji suity, nie gateway suity: inna firma podłącza swój (DS5). Od początku przyjmuje wyłącznie odbiorcę
+  `di-model-gateway:di`, nigdy wspólnego.
+  - Punkt wyjścia: przykład Envoy z [`gateway-modelu.md`](gateway-modelu.md) (JWKS suity, `azp` z listy klientów
+    modelu, odbiorca organizacji), sprawdzony 2026-12-18.
+  - Klucz dostawcy tylko w środowisku gatewaya, nigdy w aplikacjach ani w DI Identity; przez Caddy tylko `/v1/models`
+    i wywołania modelu.
+  - Na koniec: **AI model** → *Connect a model* z `auth: suite_token`, „Check the model” w każdej aplikacji.
+  - Do decyzji przed krokiem: gdzie działa (serwis w `dbqm45/di-deploy` czy osobno), dostawca i model, adres, limit
+    kosztów.
 
-Kolejność: 8a, 8b, potem 8c–8e razem z planami wielodostępności tych aplikacji, na końcu 8f. Do 8f druga organizacja
-nie ustawia połączenia z modelem.
+Kolejność: 8a, 8b, potem 8c–8e razem z planami wielodostępności tych aplikacji, potem 8f, na końcu 8g. Do 8f druga
+organizacja nie ustawia połączenia z modelem.
 
 ## Potrzeby wobec innych repozytoriów
 
@@ -96,7 +108,8 @@ nie ustawia połączenia z modelem.
 | 8c | `dbqm45/ci_for_sdlc` | krok 8c w kroku 5 planu wielodostępności |
 | 8d | `dbqm45/pdi` | krok 8d |
 | 8e | `dbqm45/di-quality`, `dbqm45/qa-platform` | krok 8e; w planie wielodostępności DI Quality zalecenie „`app_key` do czasu odbiorcy organizacji” zostaje do kroku 8f |
-| 8f | gateway organizacji suity (właściciel) | przejście na `di-model-gateway:di` przed zdjęciem wspólnego odbiorcy |
+| 8f | — | tylko `configure`: organizacja suity nie ma gatewaya, nic nie przechodzi |
+| 8g | `dbqm45/di-deploy` (do decyzji) | gateway organizacji `di` na `di-model-gateway:di` |
 
 `dbqm45/di-deploy`: nic, poza wydaniami.
 
@@ -118,4 +131,4 @@ Wspólny odbiorca zostaje, dopóki klient ma swój mapper `audience` (M2). `scop
 
 - Nie zmienia kształtu `organization` ani `organization.<alias>.resource_access.<klient>.roles`.
 - Nie zapisuje kluczy modeli w konsoli ani w bazie DI Identity (DS2).
-- Nie buduje gatewaya suity: gateway należy do organizacji (DS5).
+- Nie buduje gatewaya suity: gateway należy do organizacji (DS5). Krok 8g to gateway jednej organizacji, `di`.
