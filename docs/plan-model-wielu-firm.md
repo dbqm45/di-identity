@@ -6,8 +6,8 @@ proponuje jej tego w pierwszych krokach (krok 5), ale strony **AI model** jeszcz
 
 Przegląd powstał z czytania kodu w `main` czterech aplikacji 2026-12-24, bez uruchamiania ich i bez serwera:
 `dbqm45/di-channels` (`10941c9`), `dbqm45/ci_for_sdlc` (DI Definition, `f34c6f6`), `dbqm45/pdi` (DI Decision,
-`7dcbbd5`), `dbqm45/qa-platform` (polecenie `qa` DI Quality, `56a8d75`). Serwera DI Quality (`dbqm45/di-quality`), który
-wydaje token dla `qa --assist`, nie czytano: jest **do sprawdzenia**. Zachowanie Keycloak sprawdzono na lokalnym
+`7dcbbd5`), `dbqm45/qa-platform` (polecenie `qa` DI Quality, `56a8d75`) i `dbqm45/di-quality` (serwer DI Quality,
+`d7e7001`). Zachowanie Keycloak sprawdzono na lokalnym
 Keycloak 26 z realmem z `configure` (niżej, „Sprawdzone na Keycloak”).
 
 ## Problem
@@ -30,14 +30,16 @@ całej instalacji:
 | DI Channels | **wiele**: `SuiteModels` tworzy osobny `SuiteModel` dla każdej obsługiwanej organizacji (domyślnej i każdej z podłączonym Slackiem, `servedOrganizations` w `src/organizations.ts`) | **tak**: `src/suite-model.ts`, komentarz `SuiteModels`: „The installation's credentials (the model client, DI_CHANNELS_AI_GATEWAY_KEY) are the same for all of them”; `credential()` daje ten sam klucz dla każdego `conn.base_url` | ten sam token `di-channels-model` dla wszystkich organizacji |
 | DI Definition | jedna: model z suity tylko dla pierwszej przestrzeni (`access.isFirst(w)` w `packages/server/src/app.ts`), reszta korzysta z własnych ustawień instalacji | nie dziś. Plan wielodostępności DI Definition (`docs/plan-wielodostepnosc.md`, krok 5) przewiduje osobny `SuiteModel` na organizację i `CI_AI_GATEWAY_KEY` „tylko dla domyślnej” | jeden token `di-definition-model`; po kroku 5 tamtego planu ten sam dla wielu organizacji |
 | DI Decision | jedna: `PDI_SUITE_ORGANIZATION`, a odpowiedź o innej organizacji jest odrzucana (`connection_view` w `src/pdi/suite_model.py`) | nie dziś. Klucz `PDI_AI_GATEWAY_KEY` jest w środowisku kroku fazy fabryki (`dispatch_local.py`) | jeden token `di-decision-model`, wydaje go odbiornik pdi |
-| DI Quality (`qa`) | ta, do której osoba się zalogowała (`qa login --organization`) albo z tokenu przesyłania | klucz `QA_AI_GATEWAY_KEY` pochodzi ze środowiska osoby albo CI, nie instalacji. Osoba w dwóch organizacjach z kluczem organizacji A wyśle go do gatewaya B, jeśli B ma `app_key` (`packages/qa_execution/model_gateway.py`) | token (`gateway_token`) wydaje serwer DI Quality: **do sprawdzenia** w `dbqm45/di-quality` |
+| DI Quality (serwer i `qa`) | **wiele**: `GET /api/v1/model` serwera (`src/quality/model-api.ts`) wybiera organizację z tokenu przesyłania projektu albo z ról osoby (edytor lub administrator DI Quality; przy kilku z nagłówka `X-Quality-Organization`) i czyta jej połączenie | serwer nie ma klucza: przy `app_key` odpowiada samym połączeniem, a klucz `QA_AI_GATEWAY_KEY` jest ze środowiska osoby albo CI (`packages/qa_execution/model_gateway.py` w qa-platform). Osoba w dwóch organizacjach z kluczem organizacji A wyśle go do gatewaya B, jeśli B ma `app_key` | **ten sam token dla każdej organizacji**: `source.gatewayToken()` bez organizacji (`src/quality/model-gateway.ts`), klient `di-quality-model` |
 
 Wniosek:
 - DI Channels ma lukę już dziś, jeśli druga organizacja z podłączonym Slackiem ustawi połączenie z modelem: przy
   `app_key` dostanie klucz instalacji, a przy `suite_token` token, którego jej gateway może użyć u innej organizacji.
 - DI Definition i DI Decision są bezpieczne, dopóki obsługują jedną organizację (`singleOrganization` w
   `keycloak/suite.json`, krok 4). Problem wróci w kroku, w którym obsłużą wiele organizacji.
-- DI Quality wysyła klucz osoby, a nie instalacji. Ryzyko jest mniejsze, ale to samo.
+- DI Quality obsługuje wiele organizacji i ma tę samą lukę przy `suite_token`: wydaje każdej organizacji ten sam
+  token. Jej własny plan (`docs/plan-wielodostepnosc.md` w `dbqm45/di-quality`) zaleca na ten czas `app_key`. Przy
+  `app_key` wysyła klucz osoby, a nie instalacji: ryzyko jest mniejsze, ale to samo (M4).
 
 ## Decyzje do podjęcia
 
@@ -45,7 +47,7 @@ Wniosek:
 |---|---|---|
 | M1 | Odbiorca tokenu dla organizacji (D6) | `aud` = `di-model-gateway:<alias>`: zakres klienta (client scope) `model-gateway-<alias>` z mapperem odbiorcy, opcjonalny dla każdego klienta modelu. Aplikacja prosi o token z `scope=model-gateway-<alias>` organizacji, do której gatewaya idzie. Gateway przyjmuje tylko swój odbiorcę. Roszczenie `organization` i role zostają bez zmian (token klienta modelu i tak ich nie ma) |
 | M2 | Co z dzisiejszym odbiorcą `di-model-gateway` | Na czas przejścia zostaje w tokenie obok nowego (lista `aud`). Gateway organizacji suity (dziś `di`) przechodzi na `di-model-gateway:di`, a potem `configure` zdejmuje wspólnego odbiorcę z klientów modelu. Do tego czasu gateway drugiej organizacji nie może przyjmować `di-model-gateway`, bo to właśnie ten token da się powtórzyć |
-| M3 | `app_key` dla innej organizacji niż `SUITE_ORGANIZATION` | Klucz instalacji idzie tylko pod adres `SUITE_ORGANIZATION`. Inna organizacja może mieć tylko `suite_token`: konsola nie zapisuje jej `app_key` (409 z powodem), a aplikacja przy `app_key` innej organizacji zgłasza `no_key`, zamiast wysyłać klucz. Klucze dla każdej organizacji w środowisku aplikacji (np. `…_AI_GATEWAY_KEY_<ALIAS>`) to praca właściciela przy każdej firmie: odrzucone na pilot |
+| M3 | `app_key` dla innej organizacji niż `SUITE_ORGANIZATION` | Klucz instalacji (`DI_CHANNELS_AI_GATEWAY_KEY`, `CI_AI_GATEWAY_KEY`, `PDI_AI_GATEWAY_KEY`) idzie tylko pod adres `SUITE_ORGANIZATION`. Przy `app_key` innej organizacji aplikacja zgłasza `no_key`, zamiast wysyłać klucz. Konsola nadal zapisuje `app_key` każdej organizacji, bo `qa` wysyła klucz osoby, a nie instalacji (M4). Strona **AI model** mówi przy tym wyborze, które aplikacje nie dadzą wtedy AI tej organizacji. Klucze dla każdej organizacji w środowisku aplikacji (np. `…_AI_GATEWAY_KEY_<ALIAS>`) to praca właściciela przy każdej firmie: odrzucone na pilot |
 | M4 | `QA_AI_GATEWAY_KEY` osoby w kilku organizacjach | `qa` wysyła klucz tylko wtedy, gdy organizacja logowania jest jedyną organizacją osoby albo gdy klucz ma przypisaną organizację (`QA_AI_GATEWAY_KEY_ORGANIZATION=<alias>`). Do decyzji z sesją DI Quality |
 | M5 | Zakresy dla organizacji: kto je zakłada | `org create` (nowa organizacja) i `configure` (każda istniejąca, wielokrotnie, nigdy nie usuwa organizacji). Zakres organizacji usuniętej ręcznie zostaje do sprzątnięcia poleceniem; usuwanie organizacji to etap 2, krok 3 |
 
@@ -61,9 +63,9 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
     - z zakresem organizacji ma też jej odbiorcę;
     - zakres nieznanej organizacji daje `invalid_scope`;
     - klient produktu nie dostaje żadnego z tych zakresów.
-  - Konsola: dla organizacji innej niż `SUITE_ORGANIZATION` strona **AI model** nie zapisuje `auth: app_key` i mówi
-    dlaczego. Z `SUITE_ORGANIZATION` i bez zmiennej wszystko jak dziś. Pierwsze kroki pokazują punkt modelu także
-    drugiej organizacji dopiero po kroku 8f.
+  - Konsola: dla organizacji innej niż `SUITE_ORGANIZATION` strona **AI model** przy `auth: app_key` mówi, że klucz
+    instalacji jej nie obsłuży (M3), a działa tylko klucz osoby w `qa`. Z `SUITE_ORGANIZATION` i bez zmiennej wszystko
+    jak dziś. Pierwsze kroki pokazują punkt modelu także drugiej organizacji dopiero po kroku 8f.
   - `gateway-modelu.md`: nowy odbiorca, lista kontrolna, przykład Envoy z `di-model-gateway:<alias>`. Sprawdzenie z
     Envoy jak 2026-12-18.
 - **8b. DI Channels:** token z `scope=model-gateway-<organizacja>` w `SuiteModel` każdej organizacji, osobno dla każdej
@@ -73,8 +75,9 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
 - **8c. DI Definition:** to samo w kroku 5 jej planu wielodostępności (osobny `SuiteModel` na organizację).
 - **8d. DI Decision:** to samo, gdy DI Decision obsłuży wiele organizacji. Token wydaje odbiornik pdi dla organizacji
   przebiegu.
-- **8e. DI Quality:** serwer wydaje `gateway_token` z zakresem organizacji osoby albo tokenu przesyłania
-  (`dbqm45/di-quality`, do sprawdzenia). `qa` według M4.
+- **8e. DI Quality:** serwer wydaje `gateway_token` z `scope=model-gateway-<organizacja>` tej organizacji, którą
+  `GET /api/v1/model` już wybrał (`gatewayToken(organization)` w `src/quality/model-gateway.ts`, osobno w pamięci dla
+  każdej). `qa` według M4. Test w `model-api.test.ts`: dwie organizacje dostają tokeny z różnymi odbiorcami.
 - **8f. Przejście i włączenie:** gateway organizacji suity przechodzi na swojego odbiorcę. `configure` zdejmuje
   wspólny `di-model-gateway` z klientów modelu (M2). Konsola zaczyna proponować model drugiej organizacji. Kroki 8b–8e
   muszą być wtedy na produkcji, bo aplikacja bez zakresu dostanie token, którego żaden gateway już nie przyjmie (bez
@@ -91,7 +94,7 @@ nie ustawia połączenia z modelem.
 | 8b | `dbqm45/di-channels` | krok 8b |
 | 8c | `dbqm45/ci_for_sdlc` | krok 8c w kroku 5 planu wielodostępności |
 | 8d | `dbqm45/pdi` | krok 8d |
-| 8e | `dbqm45/di-quality`, `dbqm45/qa-platform` | krok 8e; najpierw odpowiedź, skąd serwer bierze `gateway_token` i dla jakiej organizacji |
+| 8e | `dbqm45/di-quality`, `dbqm45/qa-platform` | krok 8e; w planie wielodostępności DI Quality zalecenie „`app_key` do czasu odbiorcy organizacji” zostaje do kroku 8f |
 | 8f | gateway organizacji suity (właściciel) | przejście na `di-model-gateway:di` przed zdjęciem wspólnego odbiorcy |
 
 `dbqm45/di-deploy`: nic, poza wydaniami.
