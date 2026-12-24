@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.53] - 2026-12-24
+
+### Fixed
+
+- **admin:** keep adding by e-mail within the organization (#68)
+
 ## [0.1.52] - 2026-12-24
 
 ### Fixed
