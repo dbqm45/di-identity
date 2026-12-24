@@ -10,8 +10,7 @@ import { PUBLIC, adminToken, setup, signIn } from './admin-fixtures.ts';
 // serves only SUITE_ORGANIZATION. Another organization cannot turn it on, grant its roles or invite to it; the
 // Applications page says why and the applications list leaves it out. Without SUITE_ORGANIZATION nothing changes.
 
-const SINGLE = new Set(['di-decision', 'di-definition', 'di-release-control']);
-const APPS = suiteApplications(loadSuite(), {}).map((a) => ({ ...a, singleOrganization: SINGLE.has(a.clientId) }));
+const APPS = suiteApplications(loadSuite(), {});
 const ALL = APPS.map((a) => a.clientId);
 const PRODUCTS = { 'di-release': ['viewer', 'editor', 'admin'], 'di-decision': ['viewer', 'editor', 'admin'], 'di-channels': ['viewer', 'admin'], 'di-admin': ['admin'] };
 const names = (id: string) => APPS.find((a) => a.clientId === id)?.name ?? id;
@@ -21,19 +20,19 @@ test('AV-01: unavailable only outside SUITE_ORGANIZATION; DI Channels with them,
   assert.deepEqual([...unavailableIn('acme', APPS, undefined, names).keys()], [], 'no SUITE_ORGANIZATION: as today');
   assert.deepEqual([...unavailableIn('acme', APPS, 'acme', names).keys()], [], 'the suite organization has everything');
   const other = unavailableIn('globex', APPS, 'acme', names);
-  assert.deepEqual([...other.keys()].sort(), ['di-channels', 'di-decision', 'di-definition', 'di-release-control']);
+  assert.deepEqual([...other.keys()].sort(), ['di-channels', 'di-decision', 'di-definition']);
   assert.match(other.get('di-decision')!, /^DI Decision serves one organization of this suite for now; it is not available to globex yet\./);
   assert.match(other.get('di-channels')!, /^DI Channels needs DI Definition or DI Decision, and neither is available to globex yet\./);
   // One of the two ready for many organizations: DI Channels comes with it (D3).
   const ready = APPS.map((a) => (a.clientId === 'di-definition' ? { ...a, singleOrganization: false } : a));
-  assert.deepEqual([...unavailableIn('globex', ready, 'acme', names).keys()].sort(), ['di-decision', 'di-release-control']);
+  assert.deepEqual([...unavailableIn('globex', ready, 'acme', names).keys()].sort(), ['di-decision']);
   // The console is never unavailable, or nobody could change anything.
   assert.equal(unavailableIn('globex', APPS.map((a) => ({ ...a, singleOrganization: true })), 'acme', names).has('di-admin'), false);
 });
 
 test('AV-02: what is on leaves out the unavailable; SUITE_ORGANIZATION must be an organization alias', () => {
   const off = unavailableIn('globex', APPS, 'acme', names).keys();
-  assert.deepEqual([...appsOn(ALL, ['sprintdeck'], off)].sort(), ['di-admin', 'di-quality', 'di-release']);
+  assert.deepEqual([...appsOn(ALL, ['sprintdeck'], off)].sort(), ['di-admin', 'di-quality', 'di-release', 'di-release-control']);
   assert.deepEqual([...appsOn(ALL, [])], ALL, 'without a third argument: as today');
   assert.equal(suiteOrganizationOf({}), undefined);
   assert.equal(suiteOrganizationOf({ SUITE_ORGANIZATION: '  ' }), undefined);
@@ -48,7 +47,7 @@ test('AV-03: the applications list of another organization leaves the unavailabl
   assert.deepEqual(today.map((a) => a.app), ['di-admin', ...ALL.filter((a) => a !== 'di-admin')]);
   assert.deepEqual(list('acme', 'acme'), today, 'the suite organization: as today');
   const other = list('globex', 'acme');
-  assert.deepEqual(other.map((a) => a.app), ['di-admin', 'di-release', 'sprintdeck', 'di-quality']);
+  assert.deepEqual(other.map((a) => a.app), ['di-admin', 'di-release', 'di-release-control', 'sprintdeck', 'di-quality']);
   assert.deepEqual(Object.keys(other[1]!).sort(), ['access', 'app', 'name', 'url']);
 });
 
@@ -94,7 +93,7 @@ test('AV-04: another organization: the Applications page says why; turning on, g
   assert.deepEqual(t.store.events, []);
 
   // Not offered either: the people and invitation forms, and the start page.
-  for (const section of ['people', 'invitations']) assert.doesNotMatch((await t.get(`/admin/o/globex/${section}`)).body, /<option>di-(decision|definition|channels|release-control):/);
+  for (const section of ['people', 'invitations']) assert.doesNotMatch((await t.get(`/admin/o/globex/${section}`)).body, /<option>di-(decision|definition|channels):/);
   const home = (await t.get('/admin/o/globex')).body;
   assert.doesNotMatch(home, /data-app="di-decision"/);
   // A role there from before is still taken away.
@@ -117,8 +116,9 @@ test('AV-05: one organization works as today: SUITE_ORGANIZATION itself, and any
   }
 });
 
-test('AV-06: suite.json marks only product clients, never the console, and Keycloak never sees the field', () => {
+test('AV-06: suite.json marks DI Definition and DI Decision (2026-12-24), never the console; Keycloak never sees the field', () => {
   const suite = loadSuite();
+  assert.deepEqual(suite.clients.filter((c) => c.singleOrganization).map((c) => c.clientId), ['di-decision', 'di-definition']);
   for (const c of suite.clients) if (c.singleOrganization !== undefined) assert.equal(typeof c.singleOrganization, 'boolean', c.clientId);
   assert.notEqual(suite.clients.find((c) => c.clientId === 'di-admin')?.singleOrganization, true);
   assert.notEqual(suite.clients.find((c) => c.clientId === 'di-identity')?.singleOrganization, true);

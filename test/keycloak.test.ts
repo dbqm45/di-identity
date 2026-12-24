@@ -93,6 +93,9 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.ok(!(await scopesOf('di-release')).includes('email'));
     assert.ok((await scopesOf('di-channels')).includes('email'));
     assert.ok((await scopesOf('di-release')).includes('suite-identity'));
+    // `singleOrganization` (step 4 of docs/plan-administrator-firmy.md) is for the console only, never in Keycloak.
+    const [decision] = await admin.call<Record<string, unknown>[]>('GET', `${R}/clients?clientId=di-decision`);
+    assert.doesNotMatch(JSON.stringify(decision), /singleOrganization/);
     const realm = await admin.call<{ loginTheme?: string }>('GET', R);
     assert.equal(realm.loginTheme, 'suite', "the suite's sign-in theme (keycloak/themes/suite)");
   });

@@ -49,8 +49,9 @@ Według planu pilota (2026-12-23) i `compose.yaml` w di-deploy:
 |---|---|---|
 | Sprintdeck, DI Channels | gotowe | etap 1, punkty 1 i 2; akcje DI Channels do DI Definition i DI Decision nadal tylko w `SUITE_ORGANIZATION` |
 | DI Release | gotowe | przestrzenie robocze, `tenants.suite_organization` |
-| DI Release Control, DI Definition, DI Decision | jedna organizacja | `OIDC_ORGANIZATION`, `CI_SUITE_ORGANIZATION`, `PDI_SUITE_ORGANIZATION` |
-| DI Quality | nie wiadomo | etap 1, punkt 6: do sprawdzenia |
+| DI Release Control | gotowe | koordynator 2026-12-24: kroki 1–5 jej planu, na prod 0.7.18 |
+| DI Quality | gotowe | koordynator 2026-12-24: od 0.1.8 (izolacja w CI, `qa login --organization`); kryteria z DI Definition dla drugiej organizacji dopiero po kroku 6 DI Definition |
+| DI Definition, DI Decision | jedna organizacja | `CI_SUITE_ORGANIZATION`, `PDI_SUITE_ORGANIZATION`; w `keycloak/suite.json` z `singleOrganization: true` (krok 4) |
 
 ## Izolacja organizacji
 
