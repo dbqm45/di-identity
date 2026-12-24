@@ -780,6 +780,11 @@ export interface ModelView {
   csrf: string;
   /** The console runs on localhost: an http address on localhost is allowed too. */
   allowLocal: boolean;
+  /**
+   * SUITE_ORGANIZATION, only when this is another organization: the keys the applications hold in their own
+   * configuration are for that organization's gateway alone (step 8a of docs/plan-model-wielu-firm.md, M3).
+   */
+  keysFor?: string;
 }
 
 const utc = (at: string) => `${escape(at.replace('T', ' ').slice(0, 16))} UTC`;
@@ -796,7 +801,8 @@ export function modelBody(org: string, view: ModelView): string {
 <p>The model the suite's applications use for ${escape(org)}: your own gateway or a provider's API. You give the address and how the applications authenticate; an application reads the list of models there, which also tells the protocol (OpenAI or Anthropic), and you choose the models from it. The suite keeps no key.</p>`;
   const address = `<form method="post" action="${base}/address">${hidden}
 <p><label>Address<br><input type="url" name="base_url" required maxlength="300" size="50" value="${escape(c?.base_url ?? '')}" placeholder="https://llm.example.com"></label><br><span class="muted">Without /v1: the applications add /v1/models and the rest. https${view.allowLocal ? ', or http on localhost' : ''}.</span></p>
-<fieldset><legend>How the applications authenticate</legend>${(['suite_token', 'app_key'] as const).map((a) => `<p><label><input type="radio" name="auth" value="${a}"${(c?.auth ?? 'suite_token') === a ? ' checked' : ''}> ${escape(AUTH_TEXT[a])}</label></p>`).join('')}</fieldset>
+<fieldset><legend>How the applications authenticate</legend>${(['suite_token', 'app_key'] as const).map((a) => `<p><label><input type="radio" name="auth" value="${a}"${(c?.auth ?? 'suite_token') === a ? ' checked' : ''}> ${escape(AUTH_TEXT[a])}</label></p>`).join('')}${
+  view.keysFor ? `<p class="muted">The keys the applications hold in their own configuration are for ${escape(view.keysFor)} only: with a key, only <code>qa --assist</code> uses this gateway for ${escape(org)}, with the person's own key (QA_AI_GATEWAY_KEY).</p>` : ''}</fieldset>
 <button type="submit"${c ? '' : ' class="dis-btn--primary"'}>${c ? 'Save the address' : 'Connect'}</button></form>`;
   const appsCard = `<section class="card" data-section="apps"><h2>Applications</h2>${view.apps.length
     ? `<table><thead><tr><th>Application</th><th>Model from</th><th>Key</th><th>AI</th></tr></thead><tbody>${view.apps.map((a) => 'status' in a
@@ -848,7 +854,11 @@ ${listLine}${warn}<form method="post" action="${base}/list">${hidden}<button typ
     ? `<section class="card" data-section="check"><h2>Check</h2><table><tbody>${checkRow('default', c.default_model)}${checkRow('fast', c.fast_model)}</tbody></table>
 <p class="muted">A check sends one short request to the model that must answer in a fixed JSON shape. Your organization pays for it at the gateway; the suite keeps neither the request nor the answer.</p></section>`
     : '';
-  return `${intro}${connectionCard}${modelsCard}${checkCard}${appsCard}`;
+  // M3 (step 8a): with a key here, the applications that hold the installation's key give this organization no AI.
+  const keyNote = view.keysFor && c.auth === 'app_key'
+    ? `<p class="error" data-note="app-key">DI Channels, DI Definition and DI Decision give ${escape(org)} no AI with a key: theirs is for ${escape(view.keysFor)}'s gateway only. Choose the suite token for them; <code>qa --assist</code> works with a person's own key.</p>`
+    : '';
+  return `${intro}${keyNote}${connectionCard}${modelsCard}${checkCard}${appsCard}`;
 }
 
 /** What the invited person sees after joining. */

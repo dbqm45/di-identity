@@ -55,7 +55,8 @@ Wniosek:
 
 Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw czerwone testy, potem kod.
 
-- **8a. DI Identity: odbiorca dla organizacji i reguła `app_key`.**
+- **8a. DI Identity: odbiorca dla organizacji i reguła `app_key`.** Zrobione 2026-12-24 (`src/keycloak/model-scopes.ts`,
+  `test/admin-model-app-key.test.ts`, test w `test/keycloak.test.ts`).
   - `configure` i `org create` zakładają `model-gateway-<alias>`: mapper odbiorcy `di-model-gateway:<alias>`,
     `include.in.token.scope: false`, opcjonalny dla każdego klienta z `modelClients`.
   - Test na prawdziwym Keycloak:

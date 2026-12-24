@@ -9,6 +9,7 @@ import { loadVocabulary } from '../src/events/envelope.ts';
 import { peopleRoutes } from '../src/people-api.ts';
 import { createAgent, createOrganization, disableOrganizationAgents, listAgents, organizationByAlias, setAgentEnabled } from '../src/keycloak/agents.ts';
 import { configure, loadSuite, BROWSER_FLOW, CREATE_ONLY_FLOW, MODEL_GATEWAY_AUDIENCE } from '../src/keycloak/configure.ts';
+import { ensureModelScope, modelScopeName } from '../src/keycloak/model-scopes.ts';
 import { getOrgProvider, removeOrgProvider, SAML_PROFILE, setOrgProvider, setOrgSamlProvider } from '../src/keycloak/org-provider.ts';
 import { addMember, grantRole, lookupByEmail, lookupBySub, revokeRole } from '../src/keycloak/people.ts';
 import { clientSecrets, secretVariable } from '../src/keycloak/secrets.ts';
@@ -743,6 +744,56 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const app2 = buildApp({ version: 't', verifier: strictPeople, eventsSecret: 'x'.repeat(32), vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
     peopleRoutes(app2, { verifier: strictPeople, lookup: (email) => lookupByEmail(service, suite.realm, email) });
     assert.notEqual((await app2.inject({ url: `/api/people?email=ola@${run}.test`, headers: { authorization: `Bearer ${asPerson.body.access_token}` } })).statusCode, 200);
+  });
+
+  // Step 8a of docs/plan-model-wielu-firm.md (M1, M5): a token for one organization's gateway carries that
+  // organization's audience, asked for by the scope model-gateway-<alias>; configure makes the scope for every
+  // organization, org create for a new one; only model clients may ask for it.
+  await t.test('a model client asks for a token for one organization: its audience is di-model-gateway:<alias>', async (st) => {
+    await configure(admin, suite, {});
+    await configure(admin, suite, {});
+    const secrets = await clientSecrets(admin, suite);
+    const audOf = async (scope?: string) => {
+      const res = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-channels-model', client_secret: secrets.get(secretVariable('di-channels-model'))!, ...(scope ? { scope } : {}) });
+      if (res.status !== 200) return { error: String(res.body.error) };
+      const claims = JSON.parse(Buffer.from(String(res.body.access_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
+      return { aud: claims.aud, scope: claims.scope };
+    };
+    assert.deepEqual(await audOf(), { aud: MODEL_GATEWAY_AUDIENCE, scope: '' }, 'without a scope: as before (M2)');
+    const mine = await audOf(modelScopeName(run));
+    assert.deepEqual([...(mine.aud as string[])].sort(), [MODEL_GATEWAY_AUDIENCE, `${MODEL_GATEWAY_AUDIENCE}:${run}`].sort());
+    assert.equal(mine.scope, '', 'the scope stays out of the token');
+    assert.deepEqual(await audOf(modelScopeName(`${run}-nobody`)), { error: 'invalid_scope' });
+
+    // One mapper per scope after two runs of configure; never offered to a product or public client.
+    const scopes = await admin.call<{ id: string; name: string }[]>('GET', `${R}/client-scopes`);
+    const scope = scopes.find((x) => x.name === modelScopeName(run))!;
+    assert.deepEqual((await admin.call<{ name: string }[]>('GET', `${R}/client-scopes/${scope.id}/protocol-mappers/models`)).map((m) => m.name), ['audience']);
+    for (const c of [...suite.clients, ...(suite.publicClients ?? [])]) {
+      const [client] = await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=${c.clientId}`);
+      const offered = [
+        ...(await admin.call<{ name: string }[]>('GET', `${R}/clients/${client!.id}/optional-client-scopes`)),
+        ...(await admin.call<{ name: string }[]>('GET', `${R}/clients/${client!.id}/default-client-scopes`)),
+      ].map((x) => x.name);
+      assert.ok(!offered.some((n) => n.startsWith('model-gateway-')), c.clientId);
+    }
+    const realmDefaults = [
+      ...(await admin.call<{ name: string }[]>('GET', `${R}/default-default-client-scopes`)),
+      ...(await admin.call<{ name: string }[]>('GET', `${R}/default-optional-client-scopes`)),
+    ].map((x) => x.name);
+    assert.ok(!realmDefaults.some((n) => n.startsWith('model-gateway-')), 'never a realm default');
+
+    // org create: the new organization's scope right away, for every model client.
+    const fresh = `${run}-model`;
+    await createOrganization(admin, { realm: suite.realm, alias: fresh, name: `Test ${fresh}` });
+    st.after(async () => {
+      const org = await organizationByAlias(admin, suite.realm, fresh);
+      await admin.call('DELETE', `${R}/organizations/${org.id}`);
+    });
+    await ensureModelScope(admin, suite, fresh);
+    assert.ok(((await audOf(modelScopeName(fresh))).aud as string[]).includes(`${MODEL_GATEWAY_AUDIENCE}:${fresh}`));
+    const quality = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-quality-model', client_secret: secrets.get(secretVariable('di-quality-model'))!, scope: modelScopeName(fresh) });
+    assert.equal(quality.status, 200, 'every model client may ask for it');
   });
 
   await t.test('people commands refuse agents', async () => {

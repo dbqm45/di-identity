@@ -27,14 +27,15 @@ dostawcy. Token to JWT wydany przez DI Identity klientowi modelu tej aplikacji (
 |---|---|
 | nagłówek | `alg` = `RS256`, `typ` = `JWT`, `kid` = identyfikator klucza z JWKS |
 | `iss` | `https://<adres DI Identity>/realms/suite`, na serwerze z di-deploy `https://${ID_DOMAIN}/realms/suite` |
-| `aud` | `di-model-gateway` (napis, nie lista) |
+| `aud` | lista: `di-model-gateway:<alias>` twojej organizacji (o token z tym odbiorcą aplikacja prosi zakresem `model-gateway-<alias>`, krok 8a [planu](plan-model-wielu-firm.md)) i wspólny `di-model-gateway`. Wspólny zostaje do kroku 8f. Token bez zakresu ma tylko `di-model-gateway`, jako napis |
 | `azp` | klient modelu aplikacji: `di-definition-model` (DI Definition), `di-channels-model` (DI Channels), `di-quality-model` (`qa --assist`; token wydaje DI Quality, a do gatewaya wysyła go polecenie `qa` z komputera osoby albo z CI) albo `di-decision-model` (drugi przegląd DI Decision; token wydaje odbiornik pdi, a do gatewaya wysyła go przebieg fazy fabryki agentów) |
 | `sub` | identyfikator konta usługowego tego klienta, stały w jednej instalacji suity |
 | `typ` | `Bearer` |
 | `iat`, `exp` | token ważny 300 s; aplikacja bierze nowy na 30 s przed końcem |
 | `jti`, `scope` | identyfikator tokenu; `scope` pusty |
 
-Nic więcej: żadnej roli, osoby, e-maila, organizacji ani adresu serwera suity. Ten sam token nie otworzy żadnej
+Nic więcej: żadnej roli, osoby, e-maila, roszczenia `organization` ani adresu serwera suity. Organizację mówi tylko
+odbiorca `di-model-gateway:<alias>`. Ten sam token nie otworzy żadnej
 usługi suity (każda wymaga swojego odbiorcy), a własny token usługowy aplikacji, który ma role w innych usługach,
 nigdy nie trafia do gatewaya.
 
@@ -44,7 +45,7 @@ nigdy nie trafia do gatewaya.
 |---|---|
 | wydawca (issuer) | `https://<adres DI Identity>/realms/suite` |
 | klucze (JWKS) | `https://<adres DI Identity>/realms/suite/protocol/openid-connect/certs` (także w `jwks_uri` dokumentu `/.well-known/openid-configuration` tego wydawcy) |
-| odbiorca (audience) | `di-model-gateway` |
+| odbiorca (audience) | `di-model-gateway:<alias>` twojej organizacji, nigdy sam `di-model-gateway`. Wyjątek: gateway organizacji suity (`SUITE_ORGANIZATION`) przyjmuje go do kroku 8f, bo aplikacje proszą o zakres organizacji dopiero od kroków 8b–8e |
 | dozwolone `azp` | aplikacje, które gateway ma obsługiwać: `di-definition-model`, `di-channels-model`, `di-quality-model`, `di-decision-model` |
 | algorytm | tylko `RS256` |
 | tolerancja zegara | najwyżej 60 s (przykład: 30 s) |
@@ -60,7 +61,8 @@ dopiero wtedy, gdy ma je obsługiwać. Z `azp` gateway może też liczyć koszt 
    szyfrujący `RSA-OAEP`, który do podpisów się nie nadaje). Algorytm z listy ustalonej w gatewayu (`RS256`), nigdy z
    nagłówka tokenu przyjęty na wiarę: nie `none`, nie `HS256`.
 3. `iss` dokładnie równy wydawcy (bez końcowego `/`).
-4. `aud` zawiera `di-model-gateway`.
+4. `aud` zawiera `di-model-gateway:<alias>` twojej organizacji. Token, który ma tylko `di-model-gateway` albo odbiorcę
+   innej organizacji, jest dla innego gatewaya: 401 albo 403.
 5. `azp` jest na liście dozwolonych. Sam odbiorca nie wystarcza: to `azp` mówi, która aplikacja woła.
 6. `exp` w przyszłości (z tolerancją zegara), `nbf` jeśli jest.
 7. Odmowa bez treści tokenu: 401 dla braku tokenu, złego podpisu, obcego wydawcy i wygasłego tokenu; 401 albo 403
@@ -80,14 +82,22 @@ dopiero wtedy, gdy ma je obsługiwać. Z `azp` gateway może też liczyć koszt 
   w JWKS bez podpisywania (w Keycloak niższy priorytet niż aktywny), podpisuje dopiero po co najmniej godzinie, a stary
   zostaje w JWKS jako pasywny co najmniej tyle, ile żyje najdłuższy token. Oba zachowania Keycloak sprawdzono (niżej).
 
-## Ograniczenie: token nie mówi, której organizacji dotyczy
+## Odbiorca dla każdej organizacji (krok 8a)
 
-Token klienta modelu jest jeden na aplikację w całej instalacji suity, bez organizacji. Wystarcza to, dopóki
-instalacja ma jedną organizację z ustawionym modelem (dziś serwer suity: organizacja `di`; DI Definition obsługuje
-tylko organizację z `CI_SUITE_ORGANIZATION`). Gdyby na jednej instalacji kilka organizacji miało własne gatewaye z
-tokenem suity, gateway jednej z nich mógłby przez 5 minut użyć otrzymanego tokenu u drugiej. W takiej instalacji
-każda organizacja wybiera na razie klucz w aplikacji; odbiorca osobny dla każdej organizacji (na przykład
-`di-model-gateway:<alias>`) to osobna decyzja.
+Token bez zakresu jest jeden na aplikację w całej instalacji, bez organizacji. Gateway jednej organizacji mógłby więc
+przez 5 minut użyć otrzymanego tokenu u innej (luka I3, [plan](plan-model-wielu-firm.md)). Od kroku 8a każda
+organizacja ma w realmie zakres `model-gateway-<alias>` z odbiorcą `di-model-gateway:<alias>`. Zakłada go `configure`
+dla każdej organizacji i `org create` dla nowej, a prosić o niego mogą tylko klienci modelu. Aplikacja prosi o token z
+`scope=model-gateway-<alias>` tej organizacji, do której gatewaya idzie. Zakres nieistniejącej organizacji daje
+`invalid_scope`, czyli żadnego tokenu. Gateway, który przyjmuje tylko swojego odbiorcę, odrzuca token wydany dla
+innej organizacji.
+
+Aplikacje zaczną prosić o zakres w krokach 8b (DI Channels), 8c (DI Definition), 8d (DI Decision) i 8e (DI Quality).
+Do tego czasu ich tokeny mają tylko wspólny `di-model-gateway`, więc gateway innej organizacji niż organizacja suity
+nie powinien jeszcze przyjmować tokenów suity: wybiera klucz w aplikacji. Klucz instalacji DI Channels, DI Definition i
+DI Decision jest jednak tylko dla organizacji suity (M3), więc działa wtedy jedynie `qa --assist` z kluczem osoby. W
+kroku 8f gateway organizacji suity przechodzi na `di-model-gateway:<alias>`, a `configure` zdejmuje wspólnego
+odbiorcę.
 
 ## Przykład: Envoy
 
@@ -126,6 +136,16 @@ która odpowiada, czy dostała nagłówek `Authorization`.
 | gateway z listą `azp` bez `di-definition-model` | 403 `RBAC: access denied` |
 | nowy klucz w realmie, JWKS w pamięci gatewaya | 401 `Jwks doesn't have key to match kid or alg from Jwt`; z pamięcią 15 s po 20 s 200 |
 | ścieżka spoza `/v1/` | 404 |
+
+Krok 8a (2026-12-24): ten sam obraz Envoy z plikiem przykładu, w którym odbiorca to `di-model-gateway:acme`, a w
+`principals` jest `di-channels-model`. Klucze podano wprost (`local_jwks` z JWKS lokalnego Keycloak) zamiast
+`remote_jwks`, a za gatewayem stała usługa z listą modeli. Realm z `configure` i organizacjami `acme` i `globex`:
+
+| Token `di-channels-model` | Wynik |
+|---|---|
+| `scope=model-gateway-acme` | 200 |
+| bez zakresu (tylko `di-model-gateway`) | 403 `Audiences in Jwt are not allowed` |
+| `scope=model-gateway-globex` (odbiorca innej organizacji) | 403 `Audiences in Jwt are not allowed` |
 
 W Keycloak: klucz `rsa-generated` o niższym priorytecie od aktywnego jest w JWKS, ale nie podpisuje; klucz ustawiony
 jako pasywny zostaje w JWKS i przestaje podpisywać.

@@ -2,6 +2,8 @@
 # (AN14 step 4, docs/gateway-modelu.md). Replace:
 # - id.example.com: the address of DI Identity (ID_DOMAIN in di-deploy), in the issuer, the JWKS address and the
 #   suite_jwks cluster;
+# - acme in di-model-gateway:acme: your organization's alias, so only tokens for your gateway get in (step 8a of
+#   docs/plan-model-wielu-firm.md); never the shared di-model-gateway, which any organization's token carries;
 # - models.example.internal:8000: your model service (or the provider's API, with its key added by Envoy);
 # - the listener: DI Definition calls the gateway only over https, so put a TLS transport_socket on it or a proxy with
 #   TLS in front of it.
@@ -23,14 +25,14 @@ static_resources:
               - match: { prefix: "/v1/" }
                 route: { cluster: model_backend, timeout: 600s }
           http_filters:
-          # 1. The token: signature with a key of the suite's JWKS, iss, aud di-model-gateway, exp.
+          # 1. The token: signature with a key of the suite's JWKS, iss, aud di-model-gateway:<your alias>, exp.
           - name: envoy.filters.http.jwt_authn
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
               providers:
                 di_suite:
                   issuer: https://id.example.com/realms/suite
-                  audiences: [di-model-gateway]
+                  audiences: [di-model-gateway:acme]
                   remote_jwks:
                     http_uri:
                       uri: https://id.example.com/realms/suite/protocol/openid-connect/certs

@@ -26,6 +26,7 @@ import { inviteFirstAdmin } from './admin/owner-invitation.ts';
 import { postgresAdminStore } from './admin/store.ts';
 import { createPool } from './db/pool.ts';
 import { configure, loadSuite } from './keycloak/configure.ts';
+import { ensureModelScope, modelScopeName } from './keycloak/model-scopes.ts';
 import { addMember } from './keycloak/people.ts';
 import { grantOrgRole, revokeOrgRole } from './keycloak/org-roles.ts';
 import { migrateRoles } from './keycloak/migrate-roles.ts';
@@ -78,7 +79,9 @@ async function main(argv: string[]): Promise<void> {
     const [alias, name, domain] = positional;
     if (!alias || !name) throw new Error('usage: org create <alias> "<name>" [<domain>]');
     await createOrganization(admin, { realm: suite.realm, alias, name, ...(domain ? { domain } : {}) });
-    console.log(`✓ organization ${alias} created`);
+    // Its scope for tokens to its model gateway (step 8a of docs/plan-model-wielu-firm.md); configure makes it too.
+    await ensureModelScope(admin, suite, alias);
+    console.log(`✓ organization ${alias} created (model gateway scope ${modelScopeName(alias)})`);
     return;
   }
   if (area === 'org' && action === 'add-member') {

@@ -718,6 +718,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       apps: statuses.map(({ app, answer }) => ('value' in answer ? { app, status: answer.value } : { app, unavailable: answer.unavailable })),
       csrf: session.csrf,
       allowLocal: Boolean(input.allowLocalProviders),
+      ...(input.suiteOrganization && org !== input.suiteOrganization ? { keysFor: input.suiteOrganization } : {}),
     };
   };
   const person = (session: AdminSession) => ({ name: session.name.slice(0, 120) || session.sub, id: session.sub });
