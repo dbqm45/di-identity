@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { MODEL_GATEWAY_AUDIENCE, ensureModelScope, modelScopeName, organizationAliases } from './model-scopes.ts';
 import { AdminError, type Admin } from './admin.ts';
 
 /**
@@ -76,8 +77,8 @@ export interface SuiteModelClient {
   why?: string;
 }
 
-/** The only audience of a model gateway client's token. */
-export const MODEL_GATEWAY_AUDIENCE = 'di-model-gateway';
+/** The audience of a model gateway client's token without a scope; one per organization with its scope (step 8a). */
+export { MODEL_GATEWAY_AUDIENCE } from './model-scopes.ts';
 /**
  * Scopes of a model gateway client: only `basic` (`sub`; `azp` names the client anyway). Not `service_account`, whose
  * `clientHost`/`clientAddress` would tell the gateway the suite server's address; no roles, no profile, no suite claims.
@@ -439,7 +440,10 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
       if (!sid) throw new Error(`client scope ${name} does not exist in realm ${suite.realm}`);
       if (!have.some((s) => s.name === name)) await admin.call('PUT', `${R}/clients/${id}/default-client-scopes/${sid}`);
     }
-    for (const s of await admin.call<Named[]>('GET', `${R}/clients/${id}/optional-client-scopes`)) await admin.call('DELETE', `${R}/clients/${id}/optional-client-scopes/${s.id}`);
+    // Optional: only the organizations' scopes (model-gateway-<alias>, added below); anything else goes.
+    for (const s of await admin.call<Named[]>('GET', `${R}/clients/${id}/optional-client-scopes`)) {
+      if (!(s.name ?? '').startsWith('model-gateway-')) await admin.call('DELETE', `${R}/clients/${id}/optional-client-scopes/${s.id}`);
+    }
 
     const sa = await admin.call<Named>('GET', `${R}/clients/${id}/service-account-user`);
     const mappings = await admin.call<{ clientMappings?: Record<string, { id: string; mappings?: { id: string; name: string }[] }> }>('GET', `${R}/users/${sa.id}/role-mappings`);
@@ -447,6 +451,14 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
       if (m.mappings?.length) await admin.call('DELETE', `${R}/users/${sa.id}/role-mappings/clients/${m.id}`, m.mappings);
     }
     log(`model client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.app} at a model gateway, audience ${MODEL_GATEWAY_AUDIENCE}, no roles)`);
+  }
+
+  // One scope per organization for a token to its model gateway (step 8a of docs/plan-model-wielu-firm.md, M1, M5).
+  // Never removes an organization or another organization's scope.
+  if ((suite.modelClients ?? []).length) {
+    const aliases = await organizationAliases(admin, suite.realm);
+    for (const alias of aliases) await ensureModelScope(admin, suite, alias);
+    log(`model gateway scopes: ${aliases.length ? aliases.map(modelScopeName).join(', ') : 'none (no organization yet)'}`);
   }
 
   // Identity providers (Google first, DI2); skipped until the client id and secret are set.
