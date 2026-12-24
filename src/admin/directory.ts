@@ -1,6 +1,6 @@
 import { AdminError, type Admin } from '../keycloak/admin.ts';
 import { listAgents, organizationByAlias, setAgentEnabled } from '../keycloak/agents.ts';
-import { addMember, findPerson } from '../keycloak/people.ts';
+import { addMember, addableByEmail, findPerson } from '../keycloak/people.ts';
 import { grantMemberRole, holdsMemberRole, orgRoleHolders, revokeMemberRole } from '../keycloak/org-roles.ts';
 import { getOrgProvider, removeOrgProvider, setOrgProvider, setOrgSamlProvider, type OrgProvider } from '../keycloak/org-provider.ts';
 
@@ -41,12 +41,15 @@ export interface RoleHolders {
 /** A refusal with a message for the admin (409 in the console). */
 export class DirectoryError extends Error {}
 
+/** The one refusal of adding by e-mail: it never tells whether the person has an account or is in another organization. */
+export const NOT_ADDABLE = 'This person cannot be added by e-mail.';
+
 export interface Directory {
   /** People of the organization (never agents), with their product roles. */
   people(organization: string): Promise<Person[]>;
   /** Whether the person is an admin of the organization (di-admin:admin there) now, with an enabled account. */
   administers(organization: string, id: string): Promise<boolean>;
-  /** Adds a person who has signed in to the suite at least once; DirectoryError otherwise. */
+  /** Adds a person who has signed in to the suite once and is in no other organization; DirectoryError (NOT_ADDABLE) otherwise. */
   add(organization: string, email: string): Promise<Person>;
   /** Adds the person with this `sub` (from an invitation); `added` false when they already were a member. */
   join(organization: string, id: string): Promise<{ person: Person; added: boolean }>;
@@ -138,12 +141,8 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
       return holdsMemberRole(admin, { realm, orgId: org.id, userId: id, role: 'di-admin:admin' });
     },
     async add(organization, email) {
-      let found;
-      try {
-        found = await findPerson(admin, realm, email);
-      } catch (err) {
-        throw new DirectoryError(/is an agent/.test((err as Error).message) ? 'an agent cannot be added as a person' : 'no person with this e-mail has signed in to the suite yet');
-      }
+      const found = await addableByEmail(admin, { realm, organization, email });
+      if (!found) throw new DirectoryError(NOT_ADDABLE);
       await addMember(admin, { realm, organization, who: found.id });
       const org = await organizationByAlias(admin, realm, organization);
       return person(found as Member, (await orgRolesOf(org.id)).get(found.id));

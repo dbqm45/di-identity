@@ -243,7 +243,7 @@ export function peopleBody(org: string, people: Person[], products: Record<strin
   });
   return `<h1>People</h1>
 <form method="post" action="${base}/add">${csrfField(csrf)}<label>Add a person by e-mail <input type="email" name="email" required></label> <button type="submit" class="dis-btn--primary">Add</button>
-<span class="muted">They must have signed in to the suite once.</span></form>
+<span class="muted">For someone who has signed in to the suite once. Anyone else joins by an <a href="/admin/o/${escape(org)}/invitations">invitation link</a>.</span></form>
 <table><thead><tr><th>Person</th><th>Product roles</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="3" class="muted">No people yet.</td></tr>'}</tbody></table>`;
 }
 

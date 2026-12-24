@@ -95,7 +95,8 @@ akceptacji historyjki z DI Definition obok ostatnich wyników testów, które je
 ## Admin Console (AC1)
 
 `/admin` — ekran administratora organizacji klienta ([plan](docs/plan-admin-console.md)): ludzie organizacji z rolami
-w produktach (dodanie po e-mailu osoby, która raz się zalogowała; usunięcie; nadanie i odebranie roli), agenci
+w produktach (dodanie po e-mailu osoby, która raz się zalogowała i nie jest w innej organizacji — w pozostałych przypadkach
+jedna odmowa, która nie mówi dlaczego, i link zaproszenia; usunięcie; nadanie i odebranie roli), agenci
 organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikacje suity (AC2, niżej), połączone narzędzia
 (Connections, niżej) i dziennik zmian
 (`admin_events`, kto i co zmienił).

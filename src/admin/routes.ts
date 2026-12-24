@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
-import { DirectoryError, type Directory, type Person } from './directory.ts';
+import { DirectoryError, NOT_ADDABLE, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
 import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, slackResultOf, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
@@ -883,8 +883,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const added = await input.directory.add(org, email);
       await record(session, org, 'person_added', label(added));
     } catch (err) {
-      if (!(err instanceof DirectoryError) && !/signed in to the suite|agent/.test((err as Error).message)) throw err;
-      return html(reply, 409, refusal((err as Error).message));
+      if (!(err instanceof DirectoryError)) throw err;
+      return html(reply, 409, refusal(`${NOT_ADDABLE} <a href="/admin/o/${org}/invitations">Make an invitation link</a> and send it to them: they join when they take it.`, true));
     }
     return back(reply, org, 'people');
   });

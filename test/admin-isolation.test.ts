@@ -306,6 +306,27 @@ test('IS-07: an invitation of mine taken by a person of another organization giv
   assert.deepEqual(w.stateOf('globex'), before);
 });
 
+test('IS-10: adding by e-mail does not reach a person of another organization, nor tell that they have an account', async () => {
+  const w = await world();
+  const who = await w.acmeAdmin();
+  const before = [w.stateOf('acme'), w.stateOf('globex')];
+  const add = (email: string) => w.app.inject({
+    method: 'POST', url: '/admin/o/acme/people/add', headers: { cookie: who.session, 'content-type': 'application/x-www-form-urlencoded', origin: PUBLIC },
+    payload: new URLSearchParams({ csrf: who.csrf, email }).toString(),
+  });
+  const [theirs, nobody] = [await add('gx@globex.test'), await add('nobody@nowhere.test')];
+  assert.equal(theirs.statusCode, 409);
+  assert.deepEqual([theirs.statusCode, theirs.body], [nobody.statusCode, nobody.body], 'one and the same answer');
+  assert.doesNotMatch(theirs.body, GX);
+  assert.deepEqual([w.stateOf('acme'), w.stateOf('globex')], before, 'nothing changed, not even the log');
+  // A person of both (they took an invitation) is on my list already: no refusal, and nothing said about the other one.
+  w.people.get('acme')!.push(structuredClone(w.people.get('globex')![0]!));
+  const globex = w.stateOf('globex');
+  assert.equal((await add('gx@globex.test')).statusCode, 303);
+  assert.equal(w.people.get('acme')!.filter((p) => p.id === 'p-gx').length, 1);
+  assert.deepEqual(w.stateOf('globex'), globex);
+});
+
 test('IS-08: the store keeps organizations apart (on Postgres in test/db.test.ts)', async () => {
   await organizationStoreScenario(memoryAdminStore());
 });

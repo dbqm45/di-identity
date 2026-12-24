@@ -12,7 +12,7 @@ import { configure, loadSuite, BROWSER_FLOW, CREATE_ONLY_FLOW, MODEL_GATEWAY_AUD
 import { getOrgProvider, removeOrgProvider, SAML_PROFILE, setOrgProvider, setOrgSamlProvider } from '../src/keycloak/org-provider.ts';
 import { addMember, grantRole, lookupByEmail, lookupBySub, revokeRole } from '../src/keycloak/people.ts';
 import { clientSecrets, secretVariable } from '../src/keycloak/secrets.ts';
-import { keycloakDirectory } from '../src/admin/directory.ts';
+import { NOT_ADDABLE, keycloakDirectory } from '../src/admin/directory.ts';
 import { migrateRoles } from '../src/keycloak/migrate-roles.ts';
 
 // Against a real Keycloak 26 when KEYCLOAK_URL is set (CI starts one; locally: docker run, see README.md).
@@ -470,6 +470,28 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual([...(await idsIn(other))].sort(), [stranger, theirs.sub].sort());
     assert.deepEqual(await directory.domains(run), [`${run}.test`]);
     assert.deepEqual(await directory.domains(other), [`${other}.test`]);
+
+    // Adding by e-mail (step 3): a person of another organization, an unknown address and an agent get the same refusal.
+    const refusalOf = (email: string) => directory.add(run, email).then(() => 'added', (e: Error) => `${e.constructor.name} ${e.message}`);
+    const refused = `DirectoryError ${NOT_ADDABLE}`;
+    assert.equal(await refusalOf(`gx@${other}.test`), refused, 'in another organization');
+    assert.equal(await refusalOf(`nobody@${other}.test`), refused, 'no account');
+    const agentAccount = await admin.call<Record<string, unknown>>('GET', `${R}/users/${theirs.sub}`);
+    await admin.call('PUT', `${R}/users/${theirs.sub}`, { ...agentAccount, email: `agent@${other}.test` });
+    assert.equal(await refusalOf(`agent@${other}.test`), refused, 'an agent');
+    assert.ok(!(await directory.people(run)).some((p) => p.id === stranger));
+    // Someone in no organization can be added, once or twice; after that only this organization can.
+    const free = await admin.create(`${R}/users`, { username: `free-${run}`, email: `free@${other}.test`, emailVerified: true, enabled: true });
+    st.after(() => admin.call('DELETE', `${R}/users/${free}`));
+    assert.equal((await directory.add(run, `free@${other}.test`)).id, free);
+    assert.equal((await directory.add(run, `free@${other}.test`)).id, free, 'already here');
+    await assert.rejects(directory.add(other, `free@${other}.test`), { message: NOT_ADDABLE });
+    // With their own consent (an invitation) they join the other one too; adding again here still works.
+    assert.equal((await directory.join(other, free)).added, true);
+    assert.equal((await directory.add(run, `free@${other}.test`)).id, free, 'in both');
+    await directory.remove(run, free);
+    assert.equal(await refusalOf(`free@${other}.test`), refused, 'only in the other one now');
+    await directory.remove(other, free);
 
     // Whether a person administers an organization now (step 2): the role in that organization, held by an enabled member.
     assert.equal(await directory.administers(other, stranger), false, 'another role is not enough');

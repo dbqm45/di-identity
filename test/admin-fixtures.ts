@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
-import { DirectoryError, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
+import { DirectoryError, NOT_ADDABLE, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
 import { suiteApplications, type Application } from '../src/admin/apps.ts';
 import { suiteConnections, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
 import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
@@ -90,9 +90,10 @@ export function fakeDirectory() {
       return Boolean(people.get(org)?.find((p) => p.id === id)?.roles.includes('di-admin:admin'));
     },
     async add(org, email) {
-      const p = known.get(email);
-      if (!p) throw new Error('no person with this e-mail has signed in to the suite yet');
-      people.get(org)!.push(p);
+      const p = [...people.values()].flat().find((x) => x.email === email) ?? known.get(email);
+      const mine = people.get(org)!.some((x) => x.id === p?.id);
+      if (!p || (!mine && [...people.values()].flat().some((x) => x.id === p.id))) throw new DirectoryError(NOT_ADDABLE);
+      if (!mine) people.get(org)!.push(p);
       return p;
     },
     async join(org, id) {

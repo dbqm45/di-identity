@@ -131,7 +131,8 @@ test('AC-06: add a person by e-mail, grant and revoke product roles, remove them
   assert.ok(people.get('acme')!.some((p) => p.id === 'p-new'));
   const unknown = await post(app, '/admin/o/acme/people/add', session!, { csrf, email: 'nikt@acme.test' });
   assert.equal(unknown.statusCode, 409);
-  assert.match(unknown.body, /signed in to the suite/);
+  assert.match(unknown.body, /cannot be added by e-mail/);
+  assert.match(unknown.body, /<a href="\/admin\/o\/acme\/invitations">/, 'the way that works for everyone');
   assert.equal((await post(app, '/admin/o/acme/people/p-new/grant', session!, { csrf, role: 'di-release:viewer' })).statusCode, 303);
   assert.deepEqual(people.get('acme')!.find((p) => p.id === 'p-new')!.roles, ['di-release:viewer']);
   assert.equal((await post(app, '/admin/o/acme/people/p-new/grant', session!, { csrf, role: 'di-identity:admin' })).statusCode, 400);
