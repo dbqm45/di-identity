@@ -434,6 +434,54 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual(Object.keys(roles).sort(), Object.entries(products).flatMap(([c, rs]) => rs.map((r) => `${c}:${r}`)).sort());
   });
 
+  // Step 1 of docs/plan-administrator-firmy.md: the console's directory with two organizations, each with a person and an
+  // agent of its own. Everything is asked through one organization; the other's stays unseen and unchanged.
+  await t.test("the console's directory keeps two organizations apart: lists, reads and changes by id", async (st) => {
+    const secrets = await clientSecrets(admin, suite);
+    const service = keycloakServiceAdmin({ url: url!, realm: suite.realm, clientId: 'di-identity', clientSecret: secrets.get(secretVariable('di-identity'))! });
+    const products = Object.fromEntries(suite.clients.filter((c) => c.clientId !== 'di-identity').map((c) => [c.clientId, c.roles]));
+    const directory = keycloakDirectory(service, suite.realm, products);
+    const other = `${run}-iso`;
+    await createOrganization(admin, { realm: suite.realm, alias: other, name: `Test ${other}`, domain: `${other}.test` });
+    const stranger = await admin.create(`${R}/users`, { username: `gx-${run}`, email: `gx@${other}.test`, emailVerified: true, firstName: 'Gx', lastName: 'Person', enabled: true });
+    await addMember(admin, { realm: suite.realm, organization: other, who: stranger });
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const theirs = await createAgent(admin, {
+      realm: suite.realm, organization: other, persona: 'x', owner: stranger, purpose: 'isolation test',
+      publicJwk: { ...(publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid: 'iso' }, roles: ['di-decision:viewer'], tokenSeconds: 600,
+    });
+    st.after(async () => {
+      const org = await organizationByAlias(admin, suite.realm, other);
+      const client = (await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=${theirs.clientId}`))[0];
+      if (client) await admin.call('DELETE', `${R}/clients/${client.id}`);
+      await admin.call('DELETE', `${R}/organizations/${org.id}`);
+      await admin.call('DELETE', `${R}/users/${stranger}`);
+    });
+    await directory.grant(other, stranger, 'di-release:admin');
+
+    const mine = await directory.people(run);
+    assert.ok(mine.some((p) => p.id === person) && !mine.some((p) => p.id === stranger));
+    assert.deepEqual((await directory.people(other)).map((p) => [p.id, p.roles]), [[stranger, ['di-release:admin']]]);
+    assert.ok(!(await directory.agents(run)).some((a) => a.clientId === theirs.clientId));
+    assert.deepEqual((await directory.agents(other)).map((a) => a.clientId), [theirs.clientId]);
+    const idsIn = async (alias: string) => new Set(Object.values((await directory.roleHolders(alias)).roles).flatMap((h) => [...h.people, ...h.agents]));
+    const holders = await idsIn(run);
+    assert.ok(!holders.has(stranger) && !holders.has(theirs.sub));
+    assert.deepEqual([...(await idsIn(other))].sort(), [stranger, theirs.sub].sort());
+    assert.deepEqual(await directory.domains(run), [`${run}.test`]);
+    assert.deepEqual(await directory.domains(other), [`${other}.test`]);
+
+    // By the id of the other organization's person: refused or without effect, and they keep what they have.
+    await assert.rejects(directory.grant(run, stranger, 'di-release:viewer'), /not a member/);
+    await directory.revoke(run, stranger, 'di-release:admin');
+    await assert.rejects(directory.remove(run, stranger));
+    assert.deepEqual((await directory.people(other)).map((p) => [p.id, p.roles]), [[stranger, ['di-release:admin']]]);
+    // The same role given and taken in one organization leaves the other's holders.
+    await directory.grant(run, person, 'di-release:admin');
+    await directory.revoke(run, person, 'di-release:admin');
+    assert.deepEqual((await directory.roleHolders(other)).roles['di-release:admin'], { people: [stranger], agents: [] });
+  });
+
   // AC1b.2 (docs/plan-admin-console-ac1b.md): the organization's own OIDC provider, set up with the service account.
   await t.test("an organization's own OIDC provider is linked to it and never links accounts by e-mail", async () => {
     const cust = `${suite.realm}-cust`;

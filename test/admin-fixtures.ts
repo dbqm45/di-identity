@@ -134,7 +134,7 @@ export function fakeDirectory() {
   return { directory, people, agents, providers, grantLog };
 }
 
-export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[] } = {}) {
+export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[]; onRoute?: (route: { method: string | string[]; url: string }) => void } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -142,6 +142,8 @@ export function setup(options: { now?: () => number; applications?: Application[
     version: '0.0.0', eventsSecret: SECRET, vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {},
     verifier: createVerifier({ issuer: ISSUER, audience: 'di-identity', fetchJwks: async () => JWKS }),
   });
+  // Sees every route the console registers (test/admin-isolation.test.ts).
+  if (options.onRoute) app.addHook('onRoute', options.onRoute);
   adminRoutes(app, {
     issuer: ISSUER, clientId: 'di-admin', clientSecret: 'dummy-admin-secret', publicUrl: PUBLIC,
     verifier: createVerifier({ issuer: ISSUER, audience: 'di-admin', fetchJwks: async () => JWKS }),
