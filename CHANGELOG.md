@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.54] - 2026-12-24
+
+### Added
+
+- **admin:** offer single-organization apps only to their organization (#69)
+
 ## [0.1.53] - 2026-12-24
 
 ### Fixed
