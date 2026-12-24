@@ -47,10 +47,53 @@ export const OUTSIDE: Record<string, { name: string; note: string }> = {
 /** The console itself: never turned off, or nobody could turn anything back on. */
 export const ALWAYS_ON = new Set(['di-admin']);
 
-/** What an organization has on: every application unless turned off (an organization with no choice yet has all). */
-export function appsOn(all: string[], off: Iterable<string>): Set<string> {
-  const o = new Set(off);
+/**
+ * What an organization has on: every application unless turned off (an organization with no choice yet has all), and
+ * never one `unavailable` to it (`unavailableIn`).
+ */
+export function appsOn(all: string[], off: Iterable<string>, unavailable: Iterable<string> = []): Set<string> {
+  const o = new Set([...off, ...unavailable]);
   return new Set(all.filter((a) => ALWAYS_ON.has(a) || !o.has(a)));
+}
+
+const ALIAS = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+
+/**
+ * SUITE_ORGANIZATION: the one organization the applications marked `singleOrganization` serve (step 4 of
+ * docs/plan-administrator-firmy.md, D2). Unset or empty: none is marked off anywhere, as before the step.
+ */
+export function suiteOrganizationOf(env: NodeJS.ProcessEnv): string | undefined {
+  const value = env.SUITE_ORGANIZATION?.trim();
+  if (!value) return undefined;
+  if (!ALIAS.test(value)) throw new Error('SUITE_ORGANIZATION must be an organization alias (lowercase letters, digits, dot, dash, underscore)');
+  return value;
+}
+
+/**
+ * The applications an organization cannot use yet, each with why (D2, D3). An application marked `singleOrganization`
+ * in keycloak/suite.json serves only `suiteOrganization`; one that needs some of them (REQUIREMENTS) is unavailable
+ * with them when none of what it needs is left. Without `suiteOrganization`, and in it, nothing is unavailable. The
+ * console (ALWAYS_ON) never is.
+ */
+export function unavailableIn(
+  org: string, apps: { clientId: string; singleOrganization?: boolean }[], suiteOrganization: string | undefined, names: (id: string) => string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!suiteOrganization || org === suiteOrganization) return out;
+  for (const a of apps) {
+    if (a.singleOrganization && !ALWAYS_ON.has(a.clientId)) out.set(a.clientId, `${names(a.clientId)} serves one organization of this suite for now; it is not available to ${org} yet.`);
+  }
+  const known = new Set(apps.map((a) => a.clientId));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of REQUIREMENTS) {
+      if (!known.has(r.app) || out.has(r.app) || ALWAYS_ON.has(r.app) || !r.anyOf.every((a) => out.has(a) || !known.has(a))) continue;
+      const neither = r.anyOf.length === 2 ? 'neither is' : 'none of them is';
+      out.set(r.app, `${names(r.app)} needs ${r.anyOf.map(names).join(' or ')}, and ${neither} available to ${org} yet. ${r.why}`);
+      changed = true;
+    }
+  }
+  return out;
 }
 
 const requirementOf = (app: string) => REQUIREMENTS.find((r) => r.app === app);

@@ -174,6 +174,14 @@ wyłączone (`admin_applications_off`). DI Channels wymaga DI Definition lub DI 
 organizacji nie miał roli w aplikacji (w grupach ról tej organizacji), a DI Admin Console jest zawsze włączona. Każda zmiana
 idzie do dziennika (`app_turned_off`, `app_turned_on`).
 
+**Aplikacje jednej organizacji** ([plan](docs/plan-administrator-firmy.md), krok 4, D2, D3): klient z
+`singleOrganization: true` w `keycloak/suite.json` (pole nie trafia do Keycloak) obsługuje na razie tylko organizację
+z `SUITE_ORGANIZATION` usługi. Inna organizacja widzi na jego karcie „Not available” z powodem, bez przycisku; nie da
+się go włączyć, nadać w nim roli ani do niego zaprosić, a `GET /api/suite/applications` go pomija (kształt odpowiedzi
+bez zmian). DI Channels jest niedostępny razem z nimi, gdy niedostępne są i DI Definition, i DI Decision. Rolę nadaną
+wcześniej da się odebrać. Bez `SUITE_ORGANIZATION` i w tej organizacji wszystko działa jak dotąd. Gdy aplikacja
+obsłuży wiele organizacji, pole znika w małym PR.
+
 ### Połączone narzędzia (Connections, krok 1 i 1b)
 
 Strona **Connections** (`/admin/o/<organizacja>/connections`, [plan](docs/plan-admin-console-connections.md)), w menu

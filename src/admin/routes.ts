@@ -10,7 +10,7 @@ import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, NOT_SERVED, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
 import { DECISION_APP, TYPE_NAME, modelProblems, type Model, type ModelState, type OperatingModelClient, type Person as ModelPerson, type Rule } from './operating-model.ts';
 import { checkIssuer, checkMetadataUrl } from './discovery.ts';
-import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp } from './packages.ts';
+import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp, unavailableIn } from './packages.ts';
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
 
 /**
@@ -75,6 +75,11 @@ export interface AdminInput {
    * in the order they are tried; those with APP_URL_… and MODEL_SECRET_… (`modelAppLinks`). Empty: none is connected.
    */
   modelApps?: ModelAppClient[];
+  /**
+   * SUITE_ORGANIZATION (step 4 of docs/plan-administrator-firmy.md, D2): the only organization that may use the
+   * applications marked `singleOrganization`. Unset: every organization may use every application, as before.
+   */
+  suiteOrganization?: string;
 }
 
 const random = () => randomBytes(32).toString('base64url');
@@ -325,11 +330,21 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return html(reply, 200, page({ session, org, section: 'home', apps: input.applications, connected }, homeBody(org, session.name, apps)));
   });
 
-  /** What the organization has on (every application unless an admin turned it off), and the products limited to those. */
+  /**
+   * What the organization has on (every application unless an admin turned it off, never one unavailable to it), the
+   * products limited to those, and why each unavailable application is (`unavailableIn`).
+   */
   const onIn = async (org: string) => {
     const all = [...new Set([...Object.keys(input.products), ...input.applications.map((a) => a.clientId)])];
-    const on = appsOn(all, await input.store.appsOff(org));
-    return { on, products: Object.fromEntries(Object.entries(input.products).filter(([client]) => on.has(client))) };
+    const unavailable = unavailableIn(org, input.applications, input.suiteOrganization, nameOf);
+    const on = appsOn(all, await input.store.appsOff(org), unavailable.keys());
+    return { on, unavailable, products: Object.fromEntries(Object.entries(input.products).filter(([client]) => on.has(client))) };
+  };
+  /** Why a role of an application cannot be given in the organization now: unavailable to it, or off there; else null. */
+  const roleRefusal = (role: string, use: { on: Set<string>; unavailable: Map<string, string> }): string | null => {
+    const client = role.split(':')[0] ?? '';
+    if (use.unavailable.has(client)) return use.unavailable.get(client)!;
+    return roleOfOffApp(role, use.on) ? `${nameOf(client)} is off in this organization: turn it on on the Applications page first.` : null;
   };
   /**
    * The sidebar's Connected section (step 4): the states of the last reading, kept SIDEBAR_STATES_MS per organization so
@@ -389,8 +404,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     }
     if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), session.csrf)));
     if (section === 'apps') {
-      const [holders, { on }] = await Promise.all([input.directory.roleHolders(org), onIn(org)]);
-      return html(reply, 200, page(ctx, appsBody(org, input.applications, holders, { on, csrf: session.csrf })));
+      const [holders, { on, unavailable }] = await Promise.all([input.directory.roleHolders(org), onIn(org)]);
+      return html(reply, 200, page(ctx, appsBody(org, input.applications, holders, { on, unavailable, csrf: session.csrf })));
     }
     if (section === 'connections') {
       // The page renders whatever the applications answer; a failing source only leaves every state unknown.
@@ -927,9 +942,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       if (!productRole(role)) return html(reply, 400, refusal('No such product role.'));
       const found = await personIn(reply, org, id);
       if (!found) return reply;
-      if (action === 'grant' && roleOfOffApp(role, (await onIn(org)).on)) {
-        return html(reply, 409, refusal(`${nameOf(role.split(':')[0]!)} is off in this organization: turn it on on the Applications page first.`));
-      }
+      const refused = action === 'grant' ? roleRefusal(role, await onIn(org)) : null;
+      if (refused) return html(reply, 409, refusal(refused));
       if (action === 'revoke' && role === ADMIN_ROLE && lastAdmin(found.people, id)) {
         return html(reply, 409, refusal('The organization would be left without its last administrator.'));
       }
@@ -947,9 +961,9 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     const given = (request.body as Record<string, unknown>).role;
     const roles = [...new Set([given ?? []].flat().map(String))].sort();
     if (!roles.length || !roles.every(productRole)) return html(reply, 400, refusal('Choose at least one product role.'));
-    const { on } = await onIn(org);
-    const offRole = roles.find((r) => roleOfOffApp(r, on));
-    if (offRole) return html(reply, 409, refusal(`${nameOf(offRole.split(':')[0]!)} is off in this organization: turn it on on the Applications page first.`));
+    const use = await onIn(org);
+    const refused = roles.map((r) => roleRefusal(r, use)).find(Boolean);
+    if (refused) return html(reply, 409, refusal(refused));
     const token = random();
     await input.store.createInvitation(sha256(token), {
       id: randomUUID(), organization: org, roles, createdBySub: session.sub, createdByName: session.name, expiresAt: new Date(now() + INVITATION_TTL_MS),
@@ -977,10 +991,10 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       if (!session) return reply;
       const appRoles = Object.hasOwn(input.products, clientId) ? input.products[clientId]! : input.applications.find((a) => a.clientId === clientId)?.roles;
       if (!appRoles) return html(reply, 404, refusal('No such application.'));
-      const { on } = await onIn(org);
+      const { on, unavailable } = await onIn(org);
       if (action === 'turn-on') {
         if (on.has(clientId)) return back(reply, org, 'apps');
-        const why = cannotTurnOn(clientId, on, nameOf);
+        const why = unavailable.get(clientId) ?? cannotTurnOn(clientId, on, nameOf);
         if (why) return html(reply, 409, refusal(why));
         await input.store.setAppOff(org, clientId, false, session.sub);
         await record(session, org, 'app_turned_on', nameOf(clientId));

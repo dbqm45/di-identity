@@ -473,7 +473,7 @@ test('AC-33: "Open settings" links only to https addresses (http on localhost) f
 test('AC-34: names, descriptions and connections from the file are escaped', async () => {
   const hostile = '<img src=x onerror=alert(1)>"\'&';
   const applications: Application[] = [{
-    clientId: 'x-app', name: hostile, description: hostile, roles: ['viewer'], alsoVia: [{ clientId: 'x-mcp', name: hostile, description: hostile }],
+    clientId: 'x-app', name: hostile, description: hostile, roles: ['viewer'], singleOrganization: false, alsoVia: [{ clientId: 'x-mcp', name: hostile, description: hostile }],
     settings: { kind: 'link', url: 'https://x.example/"><script>', note: hostile }, url: 'https://x.example/"><script>',
     reads: [{ client: 'x-app', clientName: hostile, target: 'di-identity', targetName: 'DI Identity', role: 'people-reader', why: hostile }], readBy: [],
   }];

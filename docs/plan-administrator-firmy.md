@@ -105,7 +105,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    administratorem.
 3. **Dodawanie po e-mailu w granicach organizacji (I2, D1).** Zrobione 2026-12-24 (`addableByEmail` w
    `src/keycloak/people.ts`, `test/directory-add.test.ts`). Test także na prawdziwym Keycloak.
-4. **Aplikacje dostępne dla firmy (D2, D3).** `singleOrganization` i `SUITE_ORGANIZATION`. Niedostępnej aplikacji nie da
+4. **Aplikacje dostępne dla firmy (D2, D3).** Zrobione 2026-12-24 (`unavailableIn` w `src/admin/packages.ts`,
+   `test/admin-availability.test.ts`). `singleOrganization` i `SUITE_ORGANIZATION`. Niedostępnej aplikacji nie da
    się włączyć, nadać w niej roli ani do niej zaprosić, a strona Applications mówi dlaczego. Znika też z listy
    `GET /api/suite/applications` (kształt odpowiedzi bez zmian).
    (Formularz po utworzeniu zaproszenia pokazywał też role wyłączonych aplikacji; poprawione w kroku 2.)

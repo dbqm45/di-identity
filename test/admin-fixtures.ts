@@ -143,7 +143,7 @@ export function fakeDirectory() {
   return { directory, people, agents, providers, grantLog, standingAsked, down };
 }
 
-export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[]; onRoute?: (route: { method: string | string[]; url: string }) => void } = {}) {
+export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[]; products?: Record<string, string[]>; suiteOrganization?: string; onRoute?: (route: { method: string | string[]; url: string }) => void } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -156,12 +156,13 @@ export function setup(options: { now?: () => number; applications?: Application[
   adminRoutes(app, {
     issuer: ISSUER, clientId: 'di-admin', clientSecret: 'dummy-admin-secret', publicUrl: PUBLIC,
     verifier: createVerifier({ issuer: ISSUER, audience: 'di-admin', fetchJwks: async () => JWKS }),
-    store, directory: dir.directory, products: PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}),
+    store, directory: dir.directory, products: options.products ?? PRODUCTS, applications: options.applications ?? suiteApplications(loadSuite(), {}),
     connections: options.connections ?? suiteConnections({}), fetchImpl: issuer.fetchImpl, ...(options.now ? { now: options.now } : {}),
     ...(options.connectionStates ? { connectionStates: options.connectionStates } : {}),
     ...(options.operatingModel ? { operatingModel: options.operatingModel } : {}),
     ...(options.channelsSettings ? { channelsSettings: options.channelsSettings } : {}),
     ...(options.modelApps ? { modelApps: options.modelApps } : {}),
+    ...(options.suiteOrganization ? { suiteOrganization: options.suiteOrganization } : {}),
   });
   return { app, issuer, store, ...dir };
 }
