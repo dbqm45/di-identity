@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.55] - 2026-12-24
+
+### Added
+
+- **cli:** invite an organization's first admin with a one-time link (#70)
+
 ## [0.1.54] - 2026-12-24
 
 ### Added
