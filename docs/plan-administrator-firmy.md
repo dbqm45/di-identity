@@ -122,7 +122,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
 7. **Zaproszenie pierwszego administratora.** Zrobione 2026-12-24 (`inviteFirstAdmin` w `src/admin/owner-invitation.ts`,
    `test/owner-invitation.test.ts`). Polecenie `org invite-admin <alias>` wypisuje jednorazowy link z rolą
    `di-admin:admin`. Osoba loguje się raz i od razu jest administratorem, a wiersz 3 przeglądu znika. Etap 2, krok 1.
-8. **Model dla wielu firm (I3, D6).** Najpierw osobny plan z wynikiem sprawdzenia aplikacji, potem kroki w każdej z nich.
+8. **Model dla wielu firm (I3, D6).** Plan z wynikiem sprawdzenia aplikacji: [`plan-model-wielu-firm.md`](plan-model-wielu-firm.md)
+   (2026-12-24); potem kroki w każdej z nich.
    Zmiana w realmie tylko przez `suite.json` i `configure`.
 
 Kroki 1–4 są potrzebne przed pierwszą firmą. Krok 7 skraca jej przyjęcie, 5 i 6 mogą dojść później. Krok 8 jest
