@@ -23,7 +23,7 @@ const base: FirstStepsState = {
 const ids = (s: FirstStepsState) => firstSteps(s).map((x) => `${x.id}${x.done ? '+' : ''}`);
 
 test('FS-01: a new organization: every step open, in order, each with its page', () => {
-  const steps = firstSteps({ ...base, domains: ['acme.test'] });
+  const steps = firstSteps(base);
   assert.deepEqual(steps.map((s) => [s.id, s.done, s.href]), [
     ['admin', false, '/admin/o/acme/invitations'],
     ['team', false, '/admin/o/acme/invitations'],
@@ -43,21 +43,23 @@ test('FS-02: done from the state: a second admin, a member, a role in an applica
     domains: ['acme.test'], provider: true, model: true, slack: 'connected' as const,
   };
   assert.deepEqual(firstSteps(done).filter((s) => !s.done), [], 'all done: the list goes');
-  assert.deepEqual(ids({ ...base, people: [ADMIN, { id: 'p-1', roles: [] }] }), ['admin', 'team+', 'apps', 'model', 'slack']);
-  assert.deepEqual(ids({ ...base, people: [{ ...ADMIN, roles: ['di-admin:admin', 'di-release:admin'] }] }), ['admin', 'team', 'apps+', 'model', 'slack']);
-  assert.deepEqual(ids({ ...base, people: [ADMIN, { id: 'p-1', roles: ['di-release:viewer'] }] }), ['admin', 'team+', 'apps+', 'model', 'slack']);
-  assert.deepEqual(ids({ ...base, slack: 'attention' }), ['admin', 'team', 'apps', 'model', 'slack'], 'attention is not done');
+  assert.deepEqual(ids({ ...base, people: [ADMIN, { id: 'p-1', roles: [] }] }), ['admin', 'team+', 'apps', 'sign-in', 'model', 'slack']);
+  assert.deepEqual(ids({ ...base, people: [{ ...ADMIN, roles: ['di-admin:admin', 'di-release:admin'] }] }), ['admin', 'team', 'apps+', 'sign-in', 'model', 'slack']);
+  assert.deepEqual(ids({ ...base, people: [ADMIN, { id: 'p-1', roles: ['di-release:viewer'] }] }), ['admin', 'team+', 'apps+', 'sign-in', 'model', 'slack']);
+  assert.deepEqual(ids({ ...base, slack: 'attention' }), ['admin', 'team', 'apps', 'sign-in', 'model', 'slack'], 'attention is not done');
   // With the organization's own sign-in, nobody waits for Google's test users.
   assert.doesNotMatch(firstSteps({ ...base, domains: ['acme.test'], provider: true }).find((s) => s.id === 'team')!.text, /test users/);
 });
 
-test('FS-03: only what the organization can do: no domain, no model before step 8, no Slack without DI Channels', () => {
-  assert.ok(!ids(base).some((i) => i.startsWith('sign-in')), 'its own sign-in needs a domain');
+test('FS-03: only what the organization can do: no model before step 8, no Slack without DI Channels', () => {
+  // Without a domain the sign-in step says to add and confirm one first (step 6).
+  assert.match(firstSteps(base).find((s) => s.id === 'sign-in')!.text, /TXT record/);
+  assert.match(firstSteps({ ...base, domains: ['acme.test'] }).find((s) => s.id === 'sign-in')!.text, /acme\.test/);
   assert.ok(!ids({ ...base, modelAllowed: false }).some((i) => i.startsWith('model')), 'gap I3: not for a second organization yet');
   const noChannels = new Set([...base.on].filter((a) => a !== 'di-channels'));
   assert.ok(!ids({ ...base, on: noChannels }).some((i) => i.startsWith('slack')));
   // A role only in an application that is off does not count.
-  assert.deepEqual(ids({ ...base, on: new Set(['di-admin']), people: [ADMIN, { id: 'p-1', roles: ['di-release:viewer'] }] }), ['admin', 'team+', 'apps', 'model']);
+  assert.deepEqual(ids({ ...base, on: new Set(['di-admin']), people: [ADMIN, { id: 'p-1', roles: ['di-release:viewer'] }] }), ['admin', 'team+', 'apps', 'sign-in', 'model']);
 });
 
 const APPS = suiteApplications(loadSuite(), {}).map((a) => ({ ...a, singleOrganization: a.clientId === 'di-definition' || a.clientId === 'di-decision' }));

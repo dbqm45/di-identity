@@ -43,6 +43,17 @@ export interface Invitation {
 
 export type NewInvitation = Pick<Invitation, 'id' | 'organization' | 'roles' | 'createdBySub' | 'createdByName' | 'expiresAt'>;
 
+/** A domain waiting for its TXT record (step 6 of docs/plan-administrator-firmy.md, D4). */
+export interface PendingDomain {
+  organization: string;
+  domain: string;
+  /** Published in DNS as `di-suite-domain=<token>`; no secret. */
+  token: string;
+  createdBySub: string;
+  createdByName: string;
+  createdAt: Date;
+}
+
 export interface AdminStore {
   saveSession(idHash: string, session: AdminSession): Promise<void>;
   session(idHash: string): Promise<AdminSession | null>;
@@ -75,6 +86,11 @@ export interface AdminStore {
   setModelCheck(organization: string, check: Check): Promise<boolean>;
   /** Removes the connection; false when there was none. */
   removeModelConnection(organization: string): Promise<boolean>;
+  /** The organization's domains waiting for their TXT record, oldest first. */
+  pendingDomains(organization: string): Promise<PendingDomain[]>;
+  /** Adds one; an existing one keeps its token. Returns the stored one. */
+  addPendingDomain(d: Omit<PendingDomain, 'createdAt'>): Promise<PendingDomain>;
+  removePendingDomain(organization: string, domain: string): Promise<boolean>;
 }
 
 /** The checks kept: at most one per model, only of the models still chosen (contract 0.40.0). */
@@ -100,6 +116,12 @@ interface ModelRow {
 const modelFromRow = (r: ModelRow): ModelConnection => ({
   organization: r.organization, base_url: r.base_url, auth: r.auth, protocol: r.protocol, default_model: r.default_model, fast_model: r.fast_model,
   ...(r.listing ? { listing: r.listing } : {}), ...(r.checks.length ? { checks: r.checks } : {}), updated_at: r.updated_at, updated_by: r.updated_by,
+});
+
+interface PendingRow { organization: string; domain: string; token: string; created_by_sub: string; created_by_name: string; created_at: Date }
+const PENDING_COLUMNS = 'SELECT organization, domain, token, created_by_sub, created_by_name, created_at FROM admin_pending_domains';
+const fromPendingRow = (r: PendingRow): PendingDomain => ({
+  organization: r.organization, domain: r.domain, token: r.token, createdBySub: r.created_by_sub, createdByName: r.created_by_name, createdAt: r.created_at,
 });
 
 export function postgresAdminStore(pool: pg.Pool): AdminStore {
@@ -152,6 +174,22 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
     },
     async removeModelConnection(organization) {
       const { rowCount } = await pool.query('DELETE FROM model_connections WHERE organization = $1', [organization]);
+      return rowCount === 1;
+    },
+    async pendingDomains(organization) {
+      const { rows } = await pool.query<PendingRow>(`${PENDING_COLUMNS} WHERE organization = $1 ORDER BY created_at, domain`, [organization]);
+      return rows.map(fromPendingRow);
+    },
+    async addPendingDomain(d) {
+      await pool.query(
+        'INSERT INTO admin_pending_domains (organization, domain, token, created_by_sub, created_by_name) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization, domain) DO NOTHING',
+        [d.organization, d.domain, d.token, d.createdBySub, d.createdByName],
+      );
+      const { rows } = await pool.query<PendingRow>(`${PENDING_COLUMNS} WHERE organization = $1 AND domain = $2`, [d.organization, d.domain]);
+      return fromPendingRow(rows[0]!);
+    },
+    async removePendingDomain(organization, domain) {
+      const { rowCount } = await pool.query('DELETE FROM admin_pending_domains WHERE organization = $1 AND domain = $2', [organization, domain]);
       return rowCount === 1;
     },
     async saveSession(idHash, s) {
@@ -230,6 +268,7 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
 /** For tests and for running without a database. */
 export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
   sessions: Map<string, AdminSession>; events: AdminEvent[]; invitationsByHash: Map<string, Invitation>; off: Set<string>; models: Map<string, ModelConnection>;
+  pending: Map<string, PendingDomain>;
 } {
   const off = new Set<string>();
   const sessions = new Map<string, AdminSession>();
@@ -237,8 +276,10 @@ export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
   const invitations = new Map<string, Invitation>();
   const open = (i: Invitation, at: Date) => !i.usedAt && !i.revokedAt && i.expiresAt > at;
   const models = new Map<string, ModelConnection>();
+  const pending = new Map<string, PendingDomain>();
   return {
     models,
+    pending,
     async modelConnection(organization) {
       const c = models.get(organization);
       return c ? structuredClone(c) : null;
@@ -267,6 +308,17 @@ export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
     },
     async removeModelConnection(organization) {
       return models.delete(organization);
+    },
+    async pendingDomains(organization) {
+      return [...pending.values()].filter((d) => d.organization === organization).map((d) => ({ ...d }));
+    },
+    async addPendingDomain(d) {
+      const key = `${d.organization}\n${d.domain}`;
+      if (!pending.has(key)) pending.set(key, { ...d, createdAt: new Date(now()) });
+      return { ...pending.get(key)! };
+    },
+    async removePendingDomain(organization, domain) {
+      return pending.delete(`${organization}\n${domain}`);
     },
     sessions,
     events,

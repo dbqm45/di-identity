@@ -1,7 +1,7 @@
 /**
  * The first steps of an organization's administrator (step 5 of docs/plan-administrator-firmy.md), worked out from
  * the organization's state each time the start page opens: no table of its own, nothing to tick off by hand. Only
- * the steps the organization can take now: its own sign-in needs a domain, the AI model waits for gap I3 (step 8)
+ * the steps the organization can take now: the AI model waits for gap I3 (step 8)
  * outside SUITE_ORGANIZATION, Slack needs DI Channels on and available.
  */
 export interface FirstStepsState {
@@ -57,12 +57,13 @@ export function firstSteps(s: FirstStepsState): FirstStep[] {
       text: 'Turn off what your organization does not use, then give people roles in the rest on the People page.',
     },
   ];
-  if (s.domains.length || s.provider) {
-    steps.push({
-      id: 'sign-in', title: 'Sign in with your company\'s accounts', href: page('sign-in'), done: s.provider,
-      text: `Connect your own OIDC or SAML provider: people with an address at ${s.domains.join(', ') || 'your domain'} then sign in there.`,
-    });
-  }
+  // Since step 6 the organization adds and confirms its domain itself, so this step is always there.
+  steps.push({
+    id: 'sign-in', title: 'Sign in with your company\'s accounts', href: page('sign-in'), done: s.provider,
+    text: s.domains.length
+      ? `Connect your own OIDC or SAML provider: people with an address at ${s.domains.join(', ')} then sign in there.`
+      : 'Add your company\'s domain and confirm it with a TXT record in its DNS, then connect your own OIDC or SAML provider.',
+  });
   if (s.modelAllowed) {
     steps.push({
       id: 'model', title: 'Connect your AI model', href: page('model'), done: s.model,

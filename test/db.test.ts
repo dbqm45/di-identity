@@ -16,9 +16,9 @@ const url = process.env.TEST_DATABASE_URL;
 test('migrations apply once and the event store deduplicates by id', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
   const pool = createPool({ databaseUrl: url!, databaseSsl: false });
   try {
-    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, model_connections, schema_migrations');
+    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, model_connections, admin_pending_domains, schema_migrations');
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql', '006_model_connections.sql']);
+    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql', '006_model_connections.sql', '007_pending_domains.sql']);
     const store = postgresEventStore(pool);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), true);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), false);
@@ -83,6 +83,26 @@ test('the suite owner\'s link for the first administrator is stored like any inv
     const { rows } = await pool.query('SELECT count(*)::int AS n FROM admin_invitations WHERE token_hash = $1', [token]);
     assert.equal(rows[0].n, 0, 'never the token itself');
     assert.deepEqual((await admin.latest('owner-db', 5)).map((e) => [e.actorName, e.kind]), [[SUITE_OWNER.name, 'invitation_created']]);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('domains waiting for their TXT record: per organization, an added one keeps its token (step 6)', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
+  const pool = createPool({ databaseUrl: url!, databaseSsl: false });
+  try {
+    await runMigrations(pool);
+    await pool.query("DELETE FROM admin_pending_domains WHERE organization IN ('pd-a', 'pd-b')");
+    const admin = postgresAdminStore(pool);
+    const by = { createdBySub: 's-1', createdByName: 'Adm' };
+    const first = await admin.addPendingDomain({ organization: 'pd-a', domain: 'shared.example', token: 'tok-a', ...by });
+    assert.equal((await admin.addPendingDomain({ organization: 'pd-a', domain: 'shared.example', token: 'tok-new', ...by })).token, 'tok-a');
+    await admin.addPendingDomain({ organization: 'pd-b', domain: 'shared.example', token: 'tok-b', ...by });
+    assert.deepEqual((await admin.pendingDomains('pd-a')).map((d) => [d.domain, d.token]), [['shared.example', 'tok-a']]);
+    assert.ok(first.createdAt instanceof Date);
+    assert.equal(await admin.removePendingDomain('pd-a', 'shared.example'), true);
+    assert.equal(await admin.removePendingDomain('pd-a', 'shared.example'), false);
+    assert.deepEqual((await admin.pendingDomains('pd-b')).map((d) => d.token), ['tok-b'], 'the other organization keeps its own');
   } finally {
     await pool.end();
   }
