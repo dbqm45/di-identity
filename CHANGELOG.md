@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.56] - 2026-12-24
+
+### Added
+
+- **admin:** list an administrator's first steps on the start page (#71)
+
 ## [0.1.55] - 2026-12-24
 
 ### Added
