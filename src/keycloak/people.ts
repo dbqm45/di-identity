@@ -16,6 +16,8 @@ interface User {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+const isAgent = (u: User) => Boolean(u.attributes?.kind?.includes('agent') || u.username?.startsWith('service-account-'));
+
 /** A person by e-mail, user name or `sub`; never an agent. */
 export async function findPerson(admin: Admin, realm: string, who: string): Promise<User> {
   const R = `/${realm}`;
@@ -25,8 +27,22 @@ export async function findPerson(admin: Admin, realm: string, who: string): Prom
   else found = await admin.call<User[]>('GET', `${R}/users?username=${encodeURIComponent(who)}&exact=true&briefRepresentation=false`);
   if (found.length !== 1 || !found[0]) throw new Error(`no single person ${who}; they appear after their first sign-in`);
   const user = found[0];
-  if (user.attributes?.kind?.includes('agent') || user.username?.startsWith('service-account-')) throw new Error(`${who} is an agent, not a person`);
+  if (isAgent(user)) throw new Error(`${who} is an agent, not a person`);
   return user;
+}
+
+/**
+ * The person an administrator of the organization may add by e-mail (step 3 of docs/plan-administrator-firmy.md): one
+ * account with this address, in no other organization, or already in this one. Null for everyone else, without the
+ * reason: a person of another organization joins only by taking an invitation. An error of Keycloak is thrown.
+ */
+export async function addableByEmail(admin: Admin, input: { realm: string; organization: string; email: string }): Promise<User | null> {
+  const R = `/${input.realm}`;
+  const found = await admin.call<User[]>('GET', `${R}/users?email=${encodeURIComponent(input.email)}&exact=true&briefRepresentation=false`);
+  const user = found[0];
+  if (found.length !== 1 || !user || isAgent(user)) return null;
+  const organizations = await admin.call<{ alias?: string }[]>('GET', `${R}/organizations/members/${user.id}/organizations`);
+  return organizations.length === 0 || organizations.some((o) => o.alias === input.organization) ? user : null;
 }
 
 /** Adds a person to an organization; returns false when they already are a member. */
