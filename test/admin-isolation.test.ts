@@ -62,6 +62,8 @@ async function world() {
   const routes = new Set<string>();
   const t = setup({
     now: () => NOW, ...outside.options,
+    // The TXT record of new.example, a domain both organizations wait for: only globex's token is in DNS.
+    resolveTxt: async (name) => (name === '_di-suite.new.example' ? [['di-suite-domain=tok-globex']] : []),
     onRoute: ({ method, url }) => {
       for (const m of [method].flat()) if (url.startsWith('/admin/o/:org') && m !== 'HEAD') routes.add(`${m} ${url}`);
     },
@@ -75,6 +77,7 @@ async function world() {
     await t.store.createInvitation(`hash-${org}`, { id, organization: org, roles: [role], createdBySub: sub, createdByName: name, expiresAt: new Date(NOW + 3_600_000) });
     await t.store.saveModelConnection(connection(org, name, sub), null);
     await t.store.record({ organization: org, actorSub: sub, actorName: name, kind: 'role_granted', subject: `someone of ${org}` });
+    await t.store.addPendingDomain({ organization: org, domain: 'new.example', token: `tok-${org}`, createdBySub: sub, createdByName: name });
   }
   await t.store.setAppOff('globex', 'sprintdeck', true, GX_ADMIN);
   outside.asked.length = 0;
@@ -85,6 +88,7 @@ async function world() {
     invitations: [...t.store.invitationsByHash.values()].filter((i) => i.organization === org),
     log: t.store.events.filter((e) => e.organization === org), off: [...t.store.off].filter((k) => k.startsWith(`${org}\n`)), model: t.store.models.get(org),
     decision: outside.decisions[org]!.s, channels: outside.channels[org]!.s,
+    domains: t.domains.get(org), pending: [...t.store.pending.values()].filter((d) => d.organization === org),
   });
   const as = async (sub: string, organization: Record<string, unknown>) => {
     t.issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub, name: sub === GX_ADMIN ? 'Gx Admin' : 'Adm Test', resource_access: {}, organization });
@@ -157,6 +161,10 @@ const CASES: Record<string, Case> = {
   'POST /admin/o/:org/apps/:clientId/turn-off': { params: { clientId: 'di-quality' }, form: {} },
   'POST /admin/o/:org/sign-in': { form: { kind: 'saml', metadataUrl: 'https://idp.example.com/metadata', domain: 'globex.test' } },
   'GET /admin/o/:org/sign-in/remove': {},
+  'POST /admin/o/:org/sign-in/domains': { form: { domain: 'added.example' } },
+  'POST /admin/o/:org/sign-in/domains/check': { form: { domain: 'new.example' } },
+  'GET /admin/o/:org/sign-in/domains/remove': { query: 'domain=new.example' },
+  'POST /admin/o/:org/sign-in/domains/remove': { form: { domain: 'new.example' } },
   'POST /admin/o/:org/sign-in/remove': { form: {} },
   'GET /admin/o/:org/agents/disable-all': {},
   'POST /admin/o/:org/agents/disable-all': { form: {} },

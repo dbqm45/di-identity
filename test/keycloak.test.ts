@@ -526,6 +526,37 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual((await directory.roleHolders(other)).roles['di-release:admin'], { people: [stranger], agents: [] });
   });
 
+  // Step 6 of docs/plan-administrator-firmy.md (D4): a confirmed domain goes to Keycloak through the service account;
+  // one another organization has is refused without its name.
+  await t.test('a confirmed domain is added to the organization, verified, and never one of another organization', async (st) => {
+    const secrets = await clientSecrets(admin, suite);
+    const service = keycloakServiceAdmin({ url: url!, realm: suite.realm, clientId: 'di-identity', clientSecret: secrets.get(secretVariable('di-identity'))! });
+    const products = Object.fromEntries(suite.clients.filter((c) => c.clientId !== 'di-identity').map((c) => [c.clientId, c.roles]));
+    const directory = keycloakDirectory(service, suite.realm, products);
+    const other = `${run}-dom`;
+    await createOrganization(admin, { realm: suite.realm, alias: other, name: `Test ${other}`, domain: `${other}.test` });
+    st.after(async () => {
+      const org = await organizationByAlias(admin, suite.realm, other);
+      await admin.call('DELETE', `${R}/organizations/${org.id}`);
+    });
+    const mine = `${run}-confirmed.example`;
+    assert.equal(await directory.domainTaken(run, mine), false);
+    await directory.addDomain(run, mine);
+    await directory.addDomain(run, mine);
+    assert.deepEqual((await directory.domains(run)).sort(), [`${run}.test`, mine].sort(), 'added once; the one from org create stays');
+    const org = await organizationByAlias(admin, suite.realm, run);
+    const full = await admin.call<{ domains: { name: string; verified: boolean }[] }>('GET', `${R}/organizations/${org.id}`);
+    assert.equal(full.domains.find((d) => d.name === mine)?.verified, true);
+    assert.equal(full.domains.find((d) => d.name === `${run}.test`)?.verified, false, 'org create domains as they were');
+
+    assert.equal(await directory.domainTaken(run, `${other}.test`), true);
+    assert.equal(await directory.domainTaken(other, `${other}.test`), false, 'its own');
+    await assert.rejects(directory.addDomain(run, `${other}.test`), (err: Error) => err.message === 'This domain cannot be added: it is used in the suite already.' && !err.message.includes(other));
+    assert.equal(await directory.removeDomain(run, mine), true);
+    assert.equal(await directory.removeDomain(run, mine), false);
+    assert.deepEqual(await directory.domains(run), [`${run}.test`]);
+  });
+
   // AC1b.2 (docs/plan-admin-console-ac1b.md): the organization's own OIDC provider, set up with the service account.
   await t.test("an organization's own OIDC provider is linked to it and never links accounts by e-mail", async () => {
     const cust = `${suite.realm}-cust`;

@@ -115,7 +115,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    `test/admin-first-steps.test.ts`). Na stronie startowej administratora lista liczona ze stanu organizacji, bez nowej tabeli: drugi
    administrator, zaproszenie zespołu, aplikacje, logowanie firmy, model, Slack; każdy z linkiem i stanem. Pokazuje tylko
    to, co firma może zrobić, a przy zaproszeniu uprzedza o Test users (D7). Znika, gdy wszystko jest gotowe.
-6. **Domena firmy (D4).** Na stronie **Sign-in**: dodanie domeny, rekord TXT do wpisania w DNS, „Check”, usunięcie
+6. **Domena firmy (D4).** Zrobione 2026-12-24 (`src/admin/domains.ts`, `src/keycloak/org-domains.ts`, migracja
+   `007_pending_domains.sql`, `test/admin-domains.test.ts`). Na stronie **Sign-in**: dodanie domeny, rekord TXT do wpisania w DNS, „Check”, usunięcie
    nieużywanej domeny. Do Keycloak trafia dopiero potwierdzona. Nowa migracja na oczekujące domeny; odmowa dla domeny
    zajętej nie mówi, przez kogo. Domeny ustawione przez `org create` zostają bez zmian.
 7. **Zaproszenie pierwszego administratora.** Zrobione 2026-12-24 (`inviteFirstAdmin` w `src/admin/owner-invitation.ts`,

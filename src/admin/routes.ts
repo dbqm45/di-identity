@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
-import { DirectoryError, NOT_ADDABLE, type Directory, type Person } from './directory.ts';
+import { DOMAIN_TAKEN, DirectoryError, NOT_ADDABLE, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
 import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, slackResultOf, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
@@ -14,6 +14,7 @@ import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp, unavailableIn } from
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
 import { SUITE_OWNER } from './owner-invitation.ts';
 import { firstSteps } from './first-steps.ts';
+import { PENDING_MAX, TXT_NAME, lookupTxt, normalDomain, systemTxtResolver, txtMatches, type TxtResolver } from './domains.ts';
 
 /**
  * The admin console, stage AC1 (docs/plan-admin-console.md): people of the admin's organizations, their product
@@ -82,6 +83,8 @@ export interface AdminInput {
    * applications marked `singleOrganization`. Unset: every organization may use every application, as before.
    */
   suiteOrganization?: string;
+  /** TXT records of a DNS name, for confirming a domain (step 6, D4); the system's resolver by default. */
+  resolveTxt?: TxtResolver;
 }
 
 const random = () => randomBytes(32).toString('base64url');
@@ -414,8 +417,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       return html(reply, 200, page(ctx, await invitationsPage(session, org)));
     }
     if (section === 'sign-in') {
-      const [provider, domains] = await Promise.all([input.directory.provider(org), input.directory.domains(org)]);
-      return html(reply, 200, page(ctx, signInBody(org, provider, domains, session.csrf, `${input.issuer}/broker/org-${org}/endpoint`)));
+      const [provider, domains, pending] = await Promise.all([input.directory.provider(org), input.directory.domains(org), input.store.pendingDomains(org)]);
+      return html(reply, 200, page(ctx, signInBody(org, provider, domains, session.csrf, `${input.issuer}/broker/org-${org}/endpoint`, pending)));
     }
     if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), session.csrf)));
     if (section === 'apps') {
@@ -1071,6 +1074,79 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return back(reply, org, 'sign-in');
   });
 
+  // The organization's domains (step 6 of docs/plan-administrator-firmy.md, D4): added here, confirmed by a TXT record
+  // in DNS, only then in Keycloak. A refusal never says which organization has a domain.
+  const resolveTxt = input.resolveTxt ?? systemTxtResolver();
+  const domainIn = (request: FastifyRequest) => normalDomain(String((request.body as Record<string, unknown> | undefined)?.domain ?? '').slice(0, 300));
+
+  app.post('/admin/o/:org/sign-in/domains', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const domain = domainIn(request);
+    if (!domain) return html(reply, 400, refusal('Give a domain name, such as example.com.'));
+    if ((await input.directory.domains(org)).includes(domain)) return back(reply, org, 'sign-in');
+    const pending = await input.store.pendingDomains(org);
+    if (!pending.some((d) => d.domain === domain)) {
+      if (pending.length >= PENDING_MAX) return html(reply, 409, refusal(`At most ${PENDING_MAX} domains can wait for their DNS record: remove one first.`));
+      if (await input.directory.domainTaken(org, domain)) return html(reply, 409, refusal(DOMAIN_TAKEN));
+      await input.store.addPendingDomain({ organization: org, domain, token: random(), createdBySub: session.sub, createdByName: session.name });
+      await record(session, org, 'domain_requested', domain);
+    }
+    return back(reply, org, 'sign-in');
+  });
+
+  app.post('/admin/o/:org/sign-in/domains/check', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const domain = domainIn(request);
+    const waiting = domain ? (await input.store.pendingDomains(org)).find((d) => d.domain === domain) : undefined;
+    if (!domain || !waiting) return html(reply, 404, refusal('No domain like that waits for its DNS record in this organization.'));
+    let records;
+    try {
+      records = await lookupTxt(resolveTxt, TXT_NAME(domain));
+    } catch (err) {
+      request.log.warn({ err: (err as Error).message }, 'TXT lookup for a domain failed');
+      return html(reply, 503, refusal('DNS did not answer. Try Check again in a moment.'));
+    }
+    if (!txtMatches(records, waiting.token)) {
+      return html(reply, 409, refusal(`The console did not find the record at ${TXT_NAME(domain)} yet. A new DNS record can take a while to show: try Check again later.`));
+    }
+    try {
+      await input.directory.addDomain(org, domain);
+    } catch (err) {
+      if (!(err instanceof DirectoryError)) throw err;
+      return html(reply, 409, refusal(err.message));
+    }
+    await input.store.removePendingDomain(org, domain);
+    await record(session, org, 'domain_confirmed', domain);
+    return back(reply, org, 'sign-in');
+  });
+
+  /** Why the domain cannot be removed, or null; `kind` says where it is. */
+  const domainToRemove = async (org: string, domain: string | null): Promise<{ kind: 'pending' | 'confirmed' } | { status: number; message: string }> => {
+    if (domain && (await input.store.pendingDomains(org)).some((d) => d.domain === domain)) return { kind: 'pending' };
+    if (!domain || !(await input.directory.domains(org)).includes(domain)) return { status: 404, message: 'No domain like that in this organization.' };
+    if ((await input.directory.provider(org))?.domain === domain) {
+      return { status: 409, message: `The sign-in of ${org} uses it: remove that sign-in, or save it with another domain, first.` };
+    }
+    return { kind: 'confirmed' };
+  };
+
+  app.post('/admin/o/:org/sign-in/domains/remove', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const domain = domainIn(request);
+    const found = await domainToRemove(org, domain);
+    if ('status' in found) return html(reply, found.status, refusal(found.message));
+    if (found.kind === 'pending') await input.store.removePendingDomain(org, domain!);
+    else await input.directory.removeDomain(org, domain!);
+    await record(session, org, 'domain_removed', domain!);
+    return back(reply, org, 'sign-in');
+  });
+
   app.post('/admin/o/:org/sign-in/remove', async (request, reply) => {
     const { org } = request.params as { org: string };
     const session = await change(request, reply, org);
@@ -1197,6 +1273,19 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
         'They stay in the organization with their roles, and sign in again once another sign-in is set.',
       ],
       action: `/admin/o/${org}/sign-in/remove`, button: 'Remove the sign-in', cancel: `/admin/o/${org}/sign-in`,
+    };
+  }));
+
+  app.get('/admin/o/:org/sign-in/domains/remove', confirmFor('sign-in', async (org, _session, request) => {
+    const domain = normalDomain(String((request.query as Record<string, unknown>).domain ?? '').slice(0, 300));
+    const found = await domainToRemove(org, domain);
+    if ('status' in found) return found;
+    return {
+      question: `Remove ${domain} from ${org}?`,
+      effects: found.kind === 'pending'
+        ? ['It stops waiting for its DNS record; the record can go from your DNS.']
+        : [`People with an address at ${domain} no longer belong to ${org} by their address. Those already in it stay.`],
+      action: `/admin/o/${org}/sign-in/domains/remove`, fields: { domain: domain! }, button: 'Remove the domain', cancel: `/admin/o/${org}/sign-in`,
     };
   }));
 

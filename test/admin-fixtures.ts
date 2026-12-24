@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { adminRoutes, ADMIN_SESSION_COOKIE, ADMIN_LOGIN_COOKIE } from '../src/admin/routes.ts';
-import { DirectoryError, NOT_ADDABLE, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
+import { DOMAIN_TAKEN, DirectoryError, NOT_ADDABLE, type Directory, type Person, type AgentView, type RoleHolders } from '../src/admin/directory.ts';
 import { suiteApplications, type Application } from '../src/admin/apps.ts';
 import { suiteConnections, type ConnectionStateSource, type ToolView } from '../src/admin/connections.ts';
 import type { Model, ModelState, OperatingModelClient } from '../src/admin/operating-model.ts';
@@ -117,7 +117,19 @@ export function fakeDirectory() {
       for (const a of agents.get(org) ?? []) for (const r of agentRoles.get(a.clientId) ?? []) at(r).agents.push(a.clientId);
       return { roles, complete: true };
     },
-    async domains(org) { return domains.get(org) ?? []; },
+    async domains(org) { return [...(domains.get(org) ?? [])]; },
+    async domainTaken(org, domain) { return [...domains].some(([o, list]) => o !== org && list.includes(domain)); },
+    async addDomain(org, domain) {
+      if ([...domains].some(([o, list]) => o !== org && list.includes(domain))) throw new DirectoryError(DOMAIN_TAKEN);
+      const list = domains.get(org) ?? [];
+      if (!list.includes(domain)) domains.set(org, [...list, domain]);
+    },
+    async removeDomain(org, domain) {
+      const list = domains.get(org) ?? [];
+      if (!list.includes(domain)) return false;
+      domains.set(org, list.filter((d) => d !== domain));
+      return true;
+    },
     async provider(org) {
       const p = providers.get(org);
       return p ? { alias: p.alias, kind: p.kind, issuer: p.issuer, clientId: p.clientId, metadataUrl: p.metadataUrl, domain: p.domain } : null;
@@ -140,10 +152,10 @@ export function fakeDirectory() {
     async removeProvider(org) { return providers.delete(org); },
     async setAgent(clientId, enabled) { for (const list of agents.values()) for (const a of list) if (a.clientId === clientId) a.enabled = enabled; },
   };
-  return { directory, people, agents, providers, grantLog, standingAsked, down };
+  return { directory, people, agents, providers, domains, grantLog, standingAsked, down };
 }
 
-export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[]; products?: Record<string, string[]>; suiteOrganization?: string; onRoute?: (route: { method: string | string[]; url: string }) => void } = {}) {
+export function setup(options: { now?: () => number; applications?: Application[]; connections?: ToolView[]; connectionStates?: ConnectionStateSource; operatingModel?: OperatingModelClient; channelsSettings?: ChannelsClient; modelApps?: ModelAppClient[]; resolveTxt?: (name: string) => Promise<string[][]>; products?: Record<string, string[]>; suiteOrganization?: string; onRoute?: (route: { method: string | string[]; url: string }) => void } = {}) {
   const issuer = fakeIssuer();
   const dir = fakeDirectory();
   const store = memoryAdminStore(options.now);
@@ -163,6 +175,7 @@ export function setup(options: { now?: () => number; applications?: Application[
     ...(options.channelsSettings ? { channelsSettings: options.channelsSettings } : {}),
     ...(options.modelApps ? { modelApps: options.modelApps } : {}),
     ...(options.suiteOrganization ? { suiteOrganization: options.suiteOrganization } : {}),
+    ...(options.resolveTxt ? { resolveTxt: options.resolveTxt } : {}),
   });
   return { app, issuer, store, ...dir };
 }

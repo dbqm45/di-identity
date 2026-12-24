@@ -328,6 +328,19 @@ e-mail wpisany na pierwszej stronie prowadzi więc dalej do Google, nie do hasł
 skonfigurowanego Google (`GOOGLE_CLIENT_ID`/`_SECRET`) przepływ nie jest zakładany. Logowania agentów
 (`private_key_jwt`) i testów (`password` grant) to nie dotyczy.
 
+### Domeny organizacji (krok 6, D4)
+
+Na stronie **Sign-in** administrator dodaje domenę firmy ([plan](docs/plan-administrator-firmy.md), krok 6). Domena
+czeka w bazie usługi (`admin_pending_domains`, migracja `007`), a konsola pokazuje rekord TXT do wpisania w DNS:
+nazwa `_di-suite.<domena>`, wartość `di-suite-domain=<token>`. Po „Check” konsola pyta DNS systemowym resolverem
+(3 s, dwie próby). Dopiero dokładnie ta wartość przenosi domenę do Keycloak, z `verified: true`; potem rekord można
+usunąć z DNS. Domena kieruje logowanie wszystkich osób z tym adresem do dostawcy organizacji, więc bez dowodu firma
+mogłaby przejąć cudzą domenę, także `gmail.com`. Domenę, którą ma już inna organizacja, konsola odrzuca jedną
+odmową, która nie mówi, czyja jest. Tak samo przy „Check”, gdy ktoś potwierdził ją w międzyczasie. Na rekord czeka
+najwyżej 10 domen naraz. Usunąć można domenę oczekującą albo potwierdzoną, której nie używa logowanie organizacji.
+Domeny z `org create` zostają bez zmian (`verified: false`). Dziennik: `domain_requested`, `domain_confirmed`,
+`domain_removed`.
+
 ### Logowanie przez dostawcę organizacji (AC1b.2)
 
 Strona **Sign-in** ([plan](docs/plan-admin-console-ac1b.md)): admin organizacji podaje swojego dostawcę OpenID Connect,

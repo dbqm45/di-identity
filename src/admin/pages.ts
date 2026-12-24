@@ -2,7 +2,8 @@ import type { Application } from './apps.ts';
 import type { FirstStep } from './first-steps.ts';
 import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectedTool, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
-import type { AdminEvent, AdminSession, Invitation } from './store.ts';
+import type { AdminEvent, AdminSession, Invitation, PendingDomain } from './store.ts';
+import { TXT_NAME, txtValue } from './domains.ts';
 import type { ModelState, Person as ModelPerson, Rule } from './operating-model.ts';
 import type { ChannelsState, Field as ChannelsField } from './channels-settings.ts';
 import { REASON_TEXT, type AppStatus, type Check, type ModelConnection } from './model-connection.ts';
@@ -304,8 +305,19 @@ export function invitationsBody(org: string, invitations: Invitation[], products
 }
 
 /** The organization's own OIDC provider (AC1b.2): its settings without the secret, the form, removing it. */
-export function signInBody(org: string, provider: OrgProvider | null, domains: string[], csrf: string, redirect: string): string {
+export function signInBody(org: string, provider: OrgProvider | null, domains: string[], csrf: string, redirect: string, pending: PendingDomain[] = []): string {
   const base = `/admin/o/${escape(org)}/sign-in`;
+  // Domains (step 6 of docs/plan-administrator-firmy.md, D4): confirmed ones in Keycloak, others waiting for their TXT record.
+  const confirmed = domains.map((d) => `<li data-domain="${escape(d)}">${pill('ok', 'Confirmed')} <strong>${escape(d)}</strong> ${
+    provider?.domain === d ? '<span class="muted">used by your sign-in</span>' : dangerLink(`${base}/domains/remove?domain=${escape(encodeURIComponent(d))}`, 'Remove')}</li>`);
+  const waiting = pending.map((d) => `<li data-pending="${escape(d.domain)}">${pill('waiting', 'Waiting for DNS')} <strong>${escape(d.domain)}</strong>
+<br>Add a TXT record named <code>${escape(TXT_NAME(d.domain))}</code> with the value <code>${escape(txtValue(d.token))}</code>, then:
+<form class="inline" method="post" action="${base}/domains/check">${csrfField(csrf)}<input type="hidden" name="domain" value="${escape(d.domain)}"><button type="submit">Check</button></form>
+${dangerLink(`${base}/domains/remove?domain=${escape(encodeURIComponent(d.domain))}`, 'Remove')}</li>`);
+  const domainsSection = `<h2>Domains</h2>
+<p class="muted">People with an address at a domain of ${escape(org)} sign in through its own sign-in once it is set. A domain counts only after a TXT record in its DNS proves it is yours; the record can go once the domain is confirmed.</p>
+${confirmed.length || waiting.length ? `<ul class="ac-domains">${[...confirmed, ...waiting].join('')}</ul>` : '<p class="muted">No domain yet.</p>'}
+<form method="post" action="${base}/domains">${csrfField(csrf)}<label>Add a domain <input type="text" name="domain" placeholder="example.com" required size="40"></label> <button type="submit">Add</button></form>`;
   const where =
     provider?.kind === 'saml'
       ? `sign in through SAML at <code>${escape(provider.issuer)}</code> (metadata <code>${escape(provider.metadataUrl)}</code>)`
@@ -318,9 +330,12 @@ export function signInBody(org: string, provider: OrgProvider | null, domains: s
   const field = (name: string, label: string, value = '', type = 'text', extra = '') =>
     `<p><label>${label}<br><input type="${type}" name="${name}" value="${escape(value)}" size="60" ${extra}></label></p>`;
   const choices = domains.map((d) => `<option${provider?.domain === d ? ' selected' : ''}>${escape(d)}</option>`).join('');
-  const domain = `<p><label>Your domain<br><select name="domain" required>${choices}</select></label></p>`;
+  const domain = domains.length
+    ? `<p><label>Your domain<br><select name="domain" required>${choices}</select></label></p>`
+    : '<p class="muted">Add your domain and confirm it first (Domains, above): the sign-in needs one.</p>';
   const oidc = provider?.kind === 'oidc' ? provider : null;
   return `<h1>Sign-in</h1>${now}
+${domainsSection}
 <p class="muted">One sign-in per organization, OpenID Connect or SAML 2.0; saving the other kind replaces it. The suite never trusts the provider's e-mail and never joins its accounts to existing ones: each person gets a new account, made a member of ${escape(org)}; roles still come from this console.</p>
 <h2>OpenID Connect provider</h2>
 <p>At your provider, register a confidential client with the redirect address <code>${escape(redirect)}</code>.</p>

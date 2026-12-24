@@ -2,6 +2,7 @@ import { AdminError, type Admin } from '../keycloak/admin.ts';
 import { listAgents, organizationByAlias, setAgentEnabled } from '../keycloak/agents.ts';
 import { addMember, addableByEmail, findPerson } from '../keycloak/people.ts';
 import { grantMemberRole, holdsMemberRole, orgRoleHolders, revokeMemberRole } from '../keycloak/org-roles.ts';
+import { DomainTakenError, addOrgDomain, domainHolder, removeOrgDomain } from '../keycloak/org-domains.ts';
 import { getOrgProvider, removeOrgProvider, setOrgProvider, setOrgSamlProvider, type OrgProvider } from '../keycloak/org-provider.ts';
 
 export type { OrgProvider };
@@ -44,6 +45,9 @@ export class DirectoryError extends Error {}
 /** The one refusal of adding by e-mail: it never tells whether the person has an account or is in another organization. */
 export const NOT_ADDABLE = 'This person cannot be added by e-mail.';
 
+/** The one refusal of a domain another organization has: it never says which (step 6, D4). */
+export const DOMAIN_TAKEN = 'This domain cannot be added: it is used in the suite already.';
+
 export interface Directory {
   /** People of the organization (never agents), with their product roles. */
   people(organization: string): Promise<Person[]>;
@@ -65,8 +69,14 @@ export interface Directory {
    */
   roleHolders(organization: string): Promise<{ roles: Record<string, RoleHolders>; complete: boolean }>;
   setAgent(clientId: string, enabled: boolean): Promise<void>;
-  /** The organization's domains (set when it was created). */
+  /** The organization's domains (set when it was created, or confirmed by their TXT record in the console). */
   domains(organization: string): Promise<string[]>;
+  /** Whether another organization of the suite has the domain. */
+  domainTaken(organization: string, domain: string): Promise<boolean>;
+  /** Adds a domain confirmed by its TXT record; DirectoryError (DOMAIN_TAKEN) when another organization has it. */
+  addDomain(organization: string, domain: string): Promise<void>;
+  /** Removes a domain; false when the organization did not have it. */
+  removeDomain(organization: string, domain: string): Promise<boolean>;
   /** The organization's own OIDC provider (AC1b.2), without its secret. */
   provider(organization: string): Promise<OrgProvider | null>;
   /** Creates or updates it; a missing `clientSecret` keeps the stored one. DirectoryError with a reason otherwise. */
@@ -196,6 +206,21 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
       const org = await organizationByAlias(admin, realm, organization);
       const full = await admin.call<{ domains?: { name: string }[] }>('GET', `${R}/organizations/${org.id}`);
       return (full.domains ?? []).map((d) => d.name);
+    },
+    async domainTaken(organization, domain) {
+      const holder = await domainHolder(admin, realm, domain);
+      return holder !== null && holder !== organization;
+    },
+    async addDomain(organization, domain) {
+      try {
+        await addOrgDomain(admin, { realm, organization, domain });
+      } catch (err) {
+        if (err instanceof DomainTakenError) throw new DirectoryError(DOMAIN_TAKEN);
+        throw err;
+      }
+    },
+    async removeDomain(organization, domain) {
+      return removeOrgDomain(admin, { realm, organization, domain });
     },
     async provider(organization) {
       return getOrgProvider(admin, realm, organization);
