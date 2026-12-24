@@ -1,7 +1,7 @@
 import { AdminError, type Admin } from '../keycloak/admin.ts';
 import { listAgents, organizationByAlias, setAgentEnabled } from '../keycloak/agents.ts';
 import { addMember, findPerson } from '../keycloak/people.ts';
-import { grantMemberRole, orgRoleHolders, revokeMemberRole } from '../keycloak/org-roles.ts';
+import { grantMemberRole, holdsMemberRole, orgRoleHolders, revokeMemberRole } from '../keycloak/org-roles.ts';
 import { getOrgProvider, removeOrgProvider, setOrgProvider, setOrgSamlProvider, type OrgProvider } from '../keycloak/org-provider.ts';
 
 export type { OrgProvider };
@@ -44,6 +44,8 @@ export class DirectoryError extends Error {}
 export interface Directory {
   /** People of the organization (never agents), with their product roles. */
   people(organization: string): Promise<Person[]>;
+  /** Whether the person is an admin of the organization (di-admin:admin there) now, with an enabled account. */
+  administers(organization: string, id: string): Promise<boolean>;
   /** Adds a person who has signed in to the suite at least once; DirectoryError otherwise. */
   add(organization: string, email: string): Promise<Person>;
   /** Adds the person with this `sub` (from an invitation); `added` false when they already were a member. */
@@ -130,6 +132,10 @@ export function keycloakDirectory(admin: Admin, realm: string, products: Record<
       const people = members.filter((m) => !m.username?.startsWith('service-account-'));
       const inOrg = await orgRolesOf(org.id);
       return (await Promise.all(people.map((m) => person(m, inOrg.get(m.id))))).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async administers(organization, id) {
+      const org = await organizationByAlias(admin, realm, organization);
+      return holdsMemberRole(admin, { realm, orgId: org.id, userId: id, role: 'di-admin:admin' });
     },
     async add(organization, email) {
       let found;

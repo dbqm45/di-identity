@@ -471,6 +471,25 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual(await directory.domains(run), [`${run}.test`]);
     assert.deepEqual(await directory.domains(other), [`${other}.test`]);
 
+    // Whether a person administers an organization now (step 2): the role in that organization, held by an enabled member.
+    assert.equal(await directory.administers(other, stranger), false, 'another role is not enough');
+    await directory.grant(other, stranger, 'di-admin:admin');
+    assert.equal(await directory.administers(other, stranger), true);
+    assert.equal(await directory.administers(run, stranger), false, 'in that organization only');
+    const account = await admin.call<Record<string, unknown>>('GET', `${R}/users/${stranger}`);
+    await admin.call('PUT', `${R}/users/${stranger}`, { ...account, enabled: false });
+    assert.equal(await directory.administers(other, stranger), false, 'a disabled account administers nothing');
+    await admin.call('PUT', `${R}/users/${stranger}`, { ...account, enabled: true });
+    await directory.revoke(other, stranger, 'di-admin:admin');
+    assert.equal(await directory.administers(other, stranger), false, 'taken away');
+    const leaver = await admin.create(`${R}/users`, { username: `leaver-${run}`, enabled: true });
+    await addMember(admin, { realm: suite.realm, organization: other, who: leaver });
+    await directory.grant(other, leaver, 'di-admin:admin');
+    assert.equal(await directory.administers(other, leaver), true);
+    await directory.remove(other, leaver);
+    assert.equal(await directory.administers(other, leaver), false, 'out of the organization');
+    await admin.call('DELETE', `${R}/users/${leaver}`);
+
     // By the id of the other organization's person: refused or without effect, and they keep what they have.
     await assert.rejects(directory.grant(run, stranger, 'di-release:viewer'), /not a member/);
     await directory.revoke(run, stranger, 'di-release:admin');

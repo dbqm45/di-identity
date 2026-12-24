@@ -104,6 +104,10 @@ Logowanie przez suitę klientem `di-admin` (kod z PKCE). Każda osoba z organiza
 `APP_URL_<CLIENT_ID>`; „More in the suite”: reszta, bez dostępu). Strony konsoli i każda zmiana wymagają
 `di-admin:admin` w danej organizacji (bez tej roli: 403 z linkiem do strony startowej); widać tylko organizacje ze
 swojego tokenu; agent nie dostaje sesji; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
+Rola jest sprawdzana w Keycloaku także w trakcie sesji: przy każdej zmianie na nowo, a przy otwarciu strony z odczytu
+nie starszego niż 60 s. Odebrana w konsoli kończy dostęp od razu, odebrana poleceniem najpóźniej po 60 s; osoba usunięta
+z organizacji nie otworzy też strony startowej. Gdy Keycloak nie odpowiada, konsola odmawia (503). Nowa rola działa od
+następnego logowania ([plan](docs/plan-administrator-firmy.md), krok 2).
 Sesje w Postgresie (`admin_sessions`, tylko skrót ciasteczka, 12 h); każda zmiana wymaga tokenu formularza i nagłówka
 Origin z tej konsoli. Działanie usuwające najpierw pyta na osobnej stronie (GET pod ten sam adres). Strony bez
 JavaScriptu, w wyglądzie suity: `src/admin/design/` to przypięta kopia `design/` z `dbqm45/di-contract`
@@ -130,7 +134,8 @@ Strona **Invitations** ([plan](docs/plan-admin-console-ac1b.md)): admin wybiera 
 Link działa raz i przez 7 dni, a otwarte zaproszenie można odwołać. W bazie (`admin_invitations`) jest tylko skrót
 tokenu, bez e-maila zaproszonego (DI3). Osoba otwiera link i loguje się przez suitę: Google albo dostawcę
 organizacji, nigdy hasłem (DI1). Wtedy trafia do organizacji i dostaje role z zaproszenia, których jeszcze nie miała.
-Agent zaproszenia nie przyjmie. W dzienniku są `invitation_created`, `invitation_revoked` i `invitation_accepted`
+Agent zaproszenia nie przyjmie. Link działa tylko dopóty, dopóki jego autor jest administratorem tej organizacji;
+potem lista pokazuje przy nim „not valid”. W dzienniku są `invitation_created`, `invitation_revoked` i `invitation_accepted`
 (z osobą, która przyjęła). Uwaga przy wdrożeniu: `Caddyfile` blokuje z zewnątrz całe `/admin`, które jest też
 ścieżką konsoli Keycloak. Konsola i linki zaproszeń działają więc lokalnie albo przez tunel, dopóki hosting nie
 dostanie dla nich osobnej domeny.

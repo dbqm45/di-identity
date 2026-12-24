@@ -20,13 +20,15 @@ import type { AdminSession, AdminStore, Invitation } from './store.ts';
  * the external tools each application connects to, read only, with the state each application reports (step 1b); packages
  * (docs/plan-admin-console-packages.md): applications turned on or off per organization, with the dependencies between them. Sign-in through the suite (client `di-admin`, code flow with
  * PKCE); the access token is checked by the template's verifier; only a person with `di-admin:admin` gets in, and
- * only to the organizations in their token. Sessions live in the store (only a SHA-256 of the cookie value); every
+ * only to the organizations in their token, as long as they administer them (docs/plan-administrator-firmy.md, step 2). Sessions live in the store (only a SHA-256 of the cookie value); every
  * change needs the form token of the session and this origin, and goes to the log.
  */
 export const ADMIN_SESSION_COOKIE = 'di_admin_session';
 export const ADMIN_LOGIN_COOKIE = 'di_admin_login';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_TTL_MS = 10 * 60 * 1000;
+/** How long a page trusts the last reading that the person administers the organization; a change never does. */
+const STANDING_MS = 60 * 1000;
 const TIMEOUT_MS = 5000;
 /** How long the sidebar's Connected section shows a reading before asking the applications again (step 4). */
 const SIDEBAR_STATES_MS = 5 * 60 * 1000;
@@ -136,6 +138,37 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     return session ? { idHash, session } : null;
   };
 
+  const UNCHECKED = 'The suite identity service did not answer, so your role could not be checked. Try again in a moment.';
+  /** When each person was last read to administer an organization; only a yes is kept. */
+  const standings = new Map<string, number>();
+  const standingKey = (org: string, sub: string) => `${org}\n${sub}`;
+  const administers = async (org: string, sub: string): Promise<boolean> => {
+    const at = now();
+    for (const [k, v] of standings) if (at - v >= STANDING_MS) standings.delete(k);
+    const yes = await input.directory.administers(org, sub);
+    if (yes) standings.set(standingKey(org, sub), at);
+    else standings.delete(standingKey(org, sub));
+    return yes;
+  };
+  /**
+   * The session as it holds now: without `org` among the organizations it administers when the role was taken away after
+   * the sign-in (a session only loses, it never gains). `fresh`: read now, for a change; a page takes a reading of the
+   * last STANDING_MS. Null when Keycloak did not answer: then the 503 page is already sent.
+   */
+  const standing = async (request: FastifyRequest, reply: FastifyReply, session: AdminSession, org: string, fresh = false): Promise<AdminSession | null> => {
+    if (!session.organizations.includes(org)) return session;
+    const read = standings.get(standingKey(org, session.sub));
+    if (!fresh && read !== undefined && now() - read < STANDING_MS) return session;
+    try {
+      if (await administers(org, session.sub)) return session;
+    } catch (err) {
+      request.log.warn({ err: (err as Error).message }, 'the admin role could not be checked');
+      await html(reply, 503, refusal(UNCHECKED));
+      return null;
+    }
+    return { ...session, organizations: session.organizations.filter((o) => o !== org) };
+  };
+
   // --- sign-in ---
 
   const startSignIn = async (request: FastifyRequest, reply: FastifyReply, join?: string) => {
@@ -163,13 +196,24 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
 
   const isOpen = (i: Invitation) => !i.usedAt && !i.revokedAt && i.expiresAt.getTime() > now();
   const GONE = 'This invitation was already used, revoked or has expired. Ask the administrator for a new link.';
+  /** Why an invitation cannot be taken now, or null: it is over, or its author no longer administers the organization. */
+  const cannotJoin = async (request: FastifyRequest, invitation: Invitation | null): Promise<{ status: number; message: string } | null> => {
+    if (!invitation || !isOpen(invitation)) return { status: 410, message: GONE };
+    try {
+      return (await input.directory.administers(invitation.organization, invitation.createdBySub)) ? null : { status: 410, message: GONE };
+    } catch (err) {
+      request.log.warn({ err: (err as Error).message }, 'the author of an invitation could not be checked');
+      return { status: 503, message: 'The suite identity service did not answer. The invitation is still there: open the link again in a moment.' };
+    }
+  };
 
   // An invitation link (AC1b.1): the person signs in through the suite first; the callback lets them join.
   app.get('/admin/join/:token', async (request, reply) => {
     const { token } = request.params as { token: string };
     const invitation = TOKEN.test(token) ? await input.store.invitationByHash(sha256(token)) : null;
     if (!invitation) return html(reply, 404, refusal('No such invitation.'));
-    if (!isOpen(invitation)) return html(reply, 410, refusal(GONE));
+    const refused = await cannotJoin(request, invitation);
+    if (refused) return html(reply, refused.status, refusal(refused.message));
     return startSignIn(request, reply, sha256(token));
   });
 
@@ -201,7 +245,8 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     }
     if (entry.join) {
       const invitation = await input.store.invitationByHash(entry.join);
-      if (!invitation || !isOpen(invitation)) return html(reply, 410, refusal(GONE));
+      const refused = await cannotJoin(request, invitation);
+      if (refused || !invitation) return html(reply, refused?.status ?? 410, refusal(refused?.message ?? GONE));
       if (identity.kind !== 'person') return html(reply, 403, refusal('An invitation is for a person, not an agent.'));
       if (!(await input.store.useInvitation(invitation.id, identity.sub, new Date(now())))) return html(reply, 410, refusal(GONE));
       const { person } = await input.directory.join(invitation.organization, identity.sub);
@@ -263,16 +308,21 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
     if (!memberOrgs(found.session).includes(org)) return html(reply, 404, refusal('No such organization.'));
+    const session = await standing(request, reply, found.session, org);
+    if (!session) return reply;
     const [people, { on }] = await Promise.all([input.directory.people(org), onIn(org)]);
-    const roles = people.find((p) => p.id === found.session.sub)?.roles ?? [];
-    const isAdmin = found.session.organizations.includes(org);
+    // Removed from the organization since the sign-in: it is not theirs any more.
+    const me = people.find((p) => p.id === session.sub);
+    if (!me) return html(reply, 404, refusal('No such organization.'));
+    const roles = me.roles;
+    const isAdmin = session.organizations.includes(org);
     const apps: HomeApp[] = input.applications.filter((a) => on.has(a.clientId)).map((a) => {
       const own = roles.filter((r) => r.startsWith(`${a.clientId}:`)).map((r) => r.slice(a.clientId.length + 1));
       const url = a.clientId === 'di-admin' ? (isAdmin ? `/admin/o/${org}/people` : null) : a.url;
       return { clientId: a.clientId, name: a.name, description: a.description, roles: own, url };
     });
     const connected = isAdmin ? await connectedFor(org) : undefined;
-    return html(reply, 200, page({ session: found.session, org, section: 'home', apps: input.applications, connected }, homeBody(org, found.session.name, apps)));
+    return html(reply, 200, page({ session, org, section: 'home', apps: input.applications, connected }, homeBody(org, session.name, apps)));
   });
 
   /** What the organization has on (every application unless an admin turned it off), and the products limited to those. */
@@ -308,37 +358,50 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       ? html(reply, 403, refusal(`This page is for people with the admin role of DI Admin Console (di-admin:admin) in ${org}. <a href="/admin/o/${org}">Back to the start page</a>.`, true))
       : html(reply, 404, refusal('No such organization.'));
 
+  /**
+   * The Invitations page; the authors of open links are read, as a link works only while its author is an
+   * admin. One that cannot be read is shown as open: taking the link checks it again.
+   */
+  const invitationsPage = async (session: AdminSession, org: string, created?: string) => {
+    const invitations = await input.store.invitations(org);
+    const authors = [...new Set(invitations.filter(isOpen).map((i) => i.createdBySub))];
+    const still = await Promise.all(authors.map((sub) => sub === session.sub || input.directory.administers(org, sub).catch(() => true)));
+    return invitationsBody(org, invitations, (await onIn(org)).products, session.csrf, new Date(now()), new Set(authors.filter((_, i) => !still[i])), created);
+  };
+
   const pageFor = (section: 'people' | 'invitations' | 'sign-in' | 'agents' | 'apps' | 'connections' | 'operating-model' | 'channels' | 'model' | 'log') => async (request: FastifyRequest, reply: FastifyReply) => {
     const found = await sessionOf(request);
     if (!found) return reply.redirect('/admin/login');
     const org = (request.params as { org: string }).org;
-    if (!found.session.organizations.includes(org)) return notAdmin(reply, found.session, org);
+    const session = await standing(request, reply, found.session, org);
+    if (!session) return reply;
+    if (!session.organizations.includes(org)) return notAdmin(reply, session, org);
     // The Connections page reads the states itself and leaves them for the sidebar.
     const states = section === 'connections' ? await readStates(org) : undefined;
-    const ctx = { session: found.session, org, section, apps: input.applications, connected: states ? connectedTools(input.connections, states) : await connectedFor(org) };
-    if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), (await onIn(org)).products, found.session.csrf)));
+    const ctx = { session, org, section, apps: input.applications, connected: states ? connectedTools(input.connections, states) : await connectedFor(org) };
+    if (section === 'people') return html(reply, 200, page(ctx, peopleBody(org, await input.directory.people(org), (await onIn(org)).products, session.csrf)));
     if (section === 'invitations') {
-      return html(reply, 200, page(ctx, invitationsBody(org, await input.store.invitations(org), (await onIn(org)).products, found.session.csrf, new Date(now()))));
+      return html(reply, 200, page(ctx, await invitationsPage(session, org)));
     }
     if (section === 'sign-in') {
       const [provider, domains] = await Promise.all([input.directory.provider(org), input.directory.domains(org)]);
-      return html(reply, 200, page(ctx, signInBody(org, provider, domains, found.session.csrf, `${input.issuer}/broker/org-${org}/endpoint`)));
+      return html(reply, 200, page(ctx, signInBody(org, provider, domains, session.csrf, `${input.issuer}/broker/org-${org}/endpoint`)));
     }
-    if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), found.session.csrf)));
+    if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), session.csrf)));
     if (section === 'apps') {
       const [holders, { on }] = await Promise.all([input.directory.roleHolders(org), onIn(org)]);
-      return html(reply, 200, page(ctx, appsBody(org, input.applications, holders, { on, csrf: found.session.csrf })));
+      return html(reply, 200, page(ctx, appsBody(org, input.applications, holders, { on, csrf: session.csrf })));
     }
     if (section === 'connections') {
       // The page renders whatever the applications answer; a failing source only leaves every state unknown.
       return html(reply, 200, page(ctx, connectionsBody(org, input.connections, states ?? {}, now())));
     }
-    if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(found.session, org))));
+    if (section === 'operating-model') return html(reply, 200, page(ctx, operatingModelBody(org, await operatingModelView(session, org))));
     if (section === 'channels') {
       const result = slackResultOf((request.query as Record<string, unknown>).slack);
-      return html(reply, 200, page(ctx, channelsBody(org, await channelsView(found.session, org), result)));
+      return html(reply, 200, page(ctx, channelsBody(org, await channelsView(session, org), result)));
     }
-    if (section === 'model') return html(reply, 200, page(ctx, modelBody(org, await modelView(found.session, org))));
+    if (section === 'model') return html(reply, 200, page(ctx, modelBody(org, await modelView(session, org))));
     return html(reply, 200, page(ctx, logBody(await input.store.latest(org, 100))));
   };
   app.get('/admin/o/:org/people', pageFor('people'));
@@ -778,11 +841,17 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       await html(reply, 403, refusal('The form expired. Open the page again.'));
       return null;
     }
-    if (org !== undefined && !found.session.organizations.includes(org)) {
+    if (org === undefined) return found.session;
+    if (!found.session.organizations.includes(org)) {
       await html(reply, 404, refusal('No such organization.'));
       return null;
     }
-    return found.session;
+    const session = await standing(request, reply, found.session, org, true);
+    if (session && !session.organizations.includes(org)) {
+      await notAdmin(reply, session, org);
+      return null;
+    }
+    return session;
   };
 
   const record = (session: AdminSession, org: string, kind: string, subject: string) =>
@@ -844,6 +913,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     if (!found) return reply;
     if (lastAdmin(found.people, id)) return html(reply, 409, refusal('The organization would be left without its last administrator.'));
     await input.directory.remove(org, id);
+    standings.delete(standingKey(org, id));
     await record(session, org, 'person_removed', label(found.person));
     return back(reply, org, 'people');
   });
@@ -864,6 +934,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
         return html(reply, 409, refusal('The organization would be left without its last administrator.'));
       }
       await (action === 'grant' ? input.directory.grant(org, id, role) : input.directory.revoke(org, id, role));
+      if (role === ADMIN_ROLE) standings.delete(standingKey(org, id));
       await record(session, org, action === 'grant' ? 'role_granted' : 'role_revoked', `${found.person.name}: ${role}`);
       return back(reply, org, 'people');
     });
@@ -885,7 +956,7 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     });
     await record(session, org, 'invitation_created', roles.join(', '));
     const ctx = { session, org, section: 'invitations' as const };
-    return html(reply, 200, page(ctx, invitationsBody(org, await input.store.invitations(org), input.products, session.csrf, new Date(now()), `${origin}/admin/join/${token}`)));
+    return html(reply, 200, page(ctx, await invitationsPage(session, org, `${origin}/admin/join/${token}`)));
   });
 
   app.post('/admin/o/:org/invitations/:id/revoke', async (request, reply) => {
@@ -1013,10 +1084,12 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const found = await sessionOf(request);
       if (!found) return reply.redirect('/admin/login');
       const org = (request.params as { org: string }).org;
-      if (!found.session.organizations.includes(org)) return notAdmin(reply, found.session, org);
-      const built = await build(org, found.session, request);
+      const session = await standing(request, reply, found.session, org);
+      if (!session) return reply;
+      if (!session.organizations.includes(org)) return notAdmin(reply, session, org);
+      const built = await build(org, session, request);
       if ('status' in built) return html(reply, built.status, refusal(built.message));
-      return html(reply, 200, page({ session: found.session, org, section, apps: input.applications }, confirmBody(built, found.session.csrf)));
+      return html(reply, 200, page({ session, org, section, apps: input.applications }, confirmBody(built, session.csrf)));
     };
   const peopleOf = async (org: string, id: string) => {
     const people = ID.test(id) ? await input.directory.people(org) : [];

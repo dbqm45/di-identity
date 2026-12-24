@@ -97,7 +97,10 @@ async function world() {
     ...t, ...outside, routes, stateOf,
     acmeAdmin: () => as(ADMIN_SUB, { acme: ADMIN }),
     /** An admin of acme who is also a plain member of globex: the closest an outsider gets. */
-    acmeAdminInGlobex: () => as(ADMIN_SUB, { acme: ADMIN, globex: { groups: [] } }),
+    acmeAdminInGlobex: () => {
+      t.people.get('globex')!.push({ id: ADMIN_SUB, name: 'Adm Test', email: 'adm@acme.test', roles: [], legacyRoles: [] });
+      return as(ADMIN_SUB, { acme: ADMIN, globex: { groups: [] } });
+    },
     globexAdmin: () => as(GX_ADMIN, { globex: ADMIN }),
   };
 }
@@ -305,6 +308,22 @@ test('IS-07: an invitation of mine taken by a person of another organization giv
 
 test('IS-08: the store keeps organizations apart (on Postgres in test/db.test.ts)', async () => {
   await organizationStoreScenario(memoryAdminStore());
+});
+
+test('IS-09: an admin who loses the role during the session is refused on every route, with nothing shown, asked or changed', async () => {
+  for (const route of Object.keys(CASES)) {
+    const w = await world();
+    const who = await w.globexAdmin();
+    const me = w.people.get('globex')!.find((p) => p.id === GX_ADMIN)!;
+    me.roles = me.roles.filter((r) => r !== 'di-admin:admin');
+    const before = w.stateOf('globex');
+    const res = await send(w.app, route, 'globex', who);
+    assert.equal(res.statusCode, route === 'GET /admin/o/:org' ? 200 : 403, route);
+    assert.doesNotMatch(res.body, /p-gx|@globex\.test|llm\.globex|login\.globex|agent-x-globex|globex token|globex team|someone of globex/, route);
+    assert.doesNotMatch(res.body, /href="\/admin\/o\/globex\/\w/, `${route}: no console menu`);
+    assert.deepEqual(w.stateOf('globex'), before, `${route}: nothing changed`);
+    assert.deepEqual([...w.asked, ...w.model.asked], [], `${route}: no application was asked`);
+  }
 });
 
 test('ONE-01: with one organization everything works as before: every page, every application on, from sign-in to an accepted invitation', async () => {

@@ -262,8 +262,11 @@ export function agentsBody(org: string, agents: AgentView[], csrf: string): stri
 
 const day = (d: Date | null) => (d ? escape(d.toISOString().slice(0, 10)) : '');
 
-/** Invitations by link (docs/plan-admin-console-ac1b.md): a new one with product roles, the list, revoking. */
-export function invitationsBody(org: string, invitations: Invitation[], products: Record<string, string[]>, csrf: string, now: Date, created?: string): string {
+/**
+ * Invitations by link (docs/plan-admin-console-ac1b.md): a new one with product roles, the list, revoking. `former`: the
+ * authors who are no longer administrators; their open links do not work.
+ */
+export function invitationsBody(org: string, invitations: Invitation[], products: Record<string, string[]>, csrf: string, now: Date, former: Set<string>, created?: string): string {
   const base = `/admin/o/${escape(org)}/invitations`;
   const options = Object.entries(products).flatMap(([client, roles]) => roles.map((r) => `${client}:${r}`));
   const shown = created
@@ -271,12 +274,13 @@ export function invitationsBody(org: string, invitations: Invitation[], products
 <p><input type="text" readonly size="90" value="${escape(created)}"></p>`
     : '';
   const stateOf = (i: Invitation) => (i.usedAt ? `used ${day(i.usedAt)}` : i.revokedAt ? `revoked ${day(i.revokedAt)}` : i.expiresAt <= now ? 'expired' : 'open');
+  const NOT_VALID = 'not valid: its author is no longer an administrator';
   const rows = invitations.map((i) => {
     const state = stateOf(i);
     const revoke = state === 'open'
       ? dangerLink(`${base}/${escape(i.id)}/revoke`, 'Revoke', ` data-invitation="${escape(i.id)}"`)
       : '';
-    return `<tr><td>${escape(i.roles.join(', '))}</td><td>${escape(i.createdByName)}<br><span class="muted">${day(i.createdAt)}, until ${day(i.expiresAt)}</span></td><td>${escape(state)}</td><td>${revoke}</td></tr>`;
+    return `<tr><td>${escape(i.roles.join(', '))}</td><td>${escape(i.createdByName)}<br><span class="muted">${day(i.createdAt)}, until ${day(i.expiresAt)}</span></td><td>${escape(state === 'open' && former.has(i.createdBySub) ? NOT_VALID : state)}</td><td>${revoke}</td></tr>`;
   });
   return `<h1>Invitations</h1>${shown}
 <form method="post" action="${base}">${csrfField(csrf)}<fieldset><legend>Product roles for the person you invite</legend>${

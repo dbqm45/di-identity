@@ -78,7 +78,8 @@ test('AC-03: without di-admin:admin a member gets only the start page; a person 
 });
 
 test('AC-03b: roles per organization: the console opens only the organizations where the person is its admin', async () => {
-  const { app, issuer } = setup();
+  const { app, issuer, people } = setup();
+  people.get('globex')!.push({ id: ADMIN_SUB, name: 'Adm Test', email: 'adm@acme.test', roles: [], legacyRoles: [] });
   const start = await app.inject({ url: '/admin/login' });
   assert.equal(new URL(String(start.headers.location)).searchParams.get('scope'), 'openid profile email organization:*');
   // An admin of acme who is only a member (no console role) of globex, as Keycloak 26.7 puts it in the token.
