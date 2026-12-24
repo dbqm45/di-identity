@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.58] - 2026-12-24
+
+### Added
+
+- **keycloak:** give each organization its model gateway audience (#74)
+
 ## [0.1.57] - 2026-12-24
 
 ### Added
