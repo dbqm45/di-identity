@@ -13,6 +13,7 @@ import { checkIssuer, checkMetadataUrl } from './discovery.ts';
 import { appsOn, cannotTurnOff, cannotTurnOn, roleOfOffApp, unavailableIn } from './packages.ts';
 import type { AdminSession, AdminStore, Invitation } from './store.ts';
 import { SUITE_OWNER } from './owner-invitation.ts';
+import { firstSteps } from './first-steps.ts';
 
 /**
  * The admin console, stage AC1 (docs/plan-admin-console.md): people of the admin's organizations, their product
@@ -332,7 +333,16 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       return { clientId: a.clientId, name: a.name, description: a.description, roles: own, url };
     });
     const connected = isAdmin ? await connectedFor(org) : undefined;
-    return html(reply, 200, page({ session, org, section: 'home', apps: input.applications, connected }, homeBody(org, session.name, apps)));
+    // The administrator's first steps (step 5 of docs/plan-administrator-firmy.md), from the organization's state.
+    const steps = isAdmin
+      ? await Promise.all([input.directory.domains(org), input.directory.provider(org), input.store.modelConnection(org)]).then(([domains, provider, model]) => firstSteps({
+        org, people, on, domains, provider: Boolean(provider), model: Boolean(model),
+        // Gap I3: a second organization does not set up its model before step 8.
+        modelAllowed: !input.suiteOrganization || org === input.suiteOrganization,
+        slack: connected?.find((t) => t.id === 'slack')?.state ?? 'unknown',
+      }))
+      : [];
+    return html(reply, 200, page({ session, org, section: 'home', apps: input.applications, connected }, homeBody(org, session.name, apps, steps)));
   });
 
   /**

@@ -63,6 +63,8 @@ section.tool table { width: 100%; }
 .toggle { margin: 0 0 var(--space-3); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* ---------- The suite's start page ---------- */
+.ac-first-steps { margin: 0 0 var(--space-4); }
+.ac-first-steps ol { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: var(--space-3); }
 .ac-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); margin: 0 0 var(--space-4); }
 .ac-app { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-4); box-sizing: border-box; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); color: var(--ink); text-decoration: none; }
 a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }

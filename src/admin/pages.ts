@@ -1,4 +1,5 @@
 import type { Application } from './apps.ts';
+import type { FirstStep } from './first-steps.ts';
 import { connectedSeveralTimes, needsAttention, stateKey, writeExceptions, type ConnectedTool, type ConnectionState, type ReportedConnection, type ToolView } from './connections.ts';
 import type { AgentView, OrgProvider, Person, RoleHolders } from './directory.ts';
 import type { AdminEvent, AdminSession, Invitation } from './store.ts';
@@ -177,7 +178,20 @@ export interface HomeApp {
  * The suite's start page (docs/plan-admin-console-wyglad.md, decision 6): "Your apps" where the person holds a role in
  * the organization, "More in the suite" for the rest turned on there. A link only to an address from configuration.
  */
-export function homeBody(org: string, name: string, apps: HomeApp[]): string {
+/**
+ * The administrator's first steps (step 5 of docs/plan-administrator-firmy.md) above the applications; nothing when
+ * every step is done.
+ */
+export function firstStepsBody(steps: FirstStep[]): string {
+  if (!steps.length || steps.every((s) => s.done)) return '';
+  const left = steps.filter((s) => !s.done).length;
+  const items = steps.map((s) => `<li data-step="${escape(s.id)}" data-done="${s.done}">${s.done ? pill('ok', 'Done') : pill('waiting', 'To do')} <a href="${escape(s.href)}">${escape(s.title)}</a><br><span class="muted">${escape(s.text)}</span></li>`);
+  return `<section class="card ac-first-steps"><h2>First steps <span class="muted">${left} of ${steps.length} left</span></h2>
+<p class="muted">What your organization needs before your team works in the suite. The list goes once everything is done.</p><ol>${items.join('')}</ol></section>
+`;
+}
+
+export function homeBody(org: string, name: string, apps: HomeApp[], steps: FirstStep[] = []): string {
   const tile = (a: HomeApp) => {
     const inner = `${appTile(a.clientId, a.name, ' dis-mark-tile--lg')}<span class="ac-app__text"><span class="ac-app__name">${escape(a.name)}</span>${
       a.description ? `<span class="ac-app__desc">${escape(a.description)}</span>` : ''}${
@@ -193,7 +207,7 @@ export function homeBody(org: string, name: string, apps: HomeApp[]): string {
   const first = name.split(/\s+/)[0] ?? name;
   return `<h1>Welcome, ${escape(first)}</h1>
 <p class="muted">The applications of the suite in ${escape(org)}. Each one signs you in with your suite account.</p>
-<h2>Your apps</h2>${yours.length ? `<div class="ac-apps" data-section="yours">${yours.map(tile).join('')}</div>` : `<p class="muted">You hold no role in ${escape(org)} yet: ask an administrator of ${escape(org)} for one.</p>`}
+${firstStepsBody(steps)}<h2>Your apps</h2>${yours.length ? `<div class="ac-apps" data-section="yours">${yours.map(tile).join('')}</div>` : `<p class="muted">You hold no role in ${escape(org)} yet: ask an administrator of ${escape(org)} for one.</p>`}
 ${more.length ? `<h2>More in the suite</h2><p class="muted">Turned on in ${escape(org)}; an administrator gives roles in them.</p><div class="ac-apps" data-section="more">${more.map(tile).join('')}</div>\n` : ''}`;
 }
 

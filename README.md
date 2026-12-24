@@ -102,7 +102,12 @@ organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikac
 (`admin_events`, kto i co zmienił).
 Logowanie przez suitę klientem `di-admin` (kod z PKCE). Każda osoba z organizacji trafia na stronę startową suity
 `/admin/o/<organizacja>` („Your apps”: aplikacje włączone w organizacji, w których ma rolę, z linkiem z
-`APP_URL_<CLIENT_ID>`; „More in the suite”: reszta, bez dostępu). Strony konsoli i każda zmiana wymagają
+`APP_URL_<CLIENT_ID>`; „More in the suite”: reszta, bez dostępu). Administrator widzi nad nimi „First steps”
+([plan](docs/plan-administrator-firmy.md), krok 5). To lista liczona przy każdym otwarciu ze stanu organizacji, bez
+własnej tabeli: drugi administrator, zaproszenie zespołu (bez własnego logowania firmy z uwagą o Test users w Google,
+D7), aplikacje i role, logowanie firmy (tylko z domeną), model AI (nie dla drugiej organizacji przed krokiem 8, luka
+I3) i Slack (tylko z włączonym i dostępnym DI Channels). Każdy punkt ma link i stan. Lista znika, gdy wszystko jest
+zrobione. Strony konsoli i każda zmiana wymagają
 `di-admin:admin` w danej organizacji (bez tej roli: 403 z linkiem do strony startowej); widać tylko organizacje ze
 swojego tokenu; agent nie dostaje sesji; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
 Rola jest sprawdzana w Keycloaku także w trakcie sesji: przy każdej zmianie na nowo, a przy otwarciu strony z odczytu

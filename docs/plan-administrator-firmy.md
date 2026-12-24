@@ -111,7 +111,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    się włączyć, nadać w niej roli ani do niej zaprosić, a strona Applications mówi dlaczego. Znika też z listy
    `GET /api/suite/applications` (kształt odpowiedzi bez zmian).
    (Formularz po utworzeniu zaproszenia pokazywał też role wyłączonych aplikacji; poprawione w kroku 2.)
-5. **Pierwsze kroki.** Na stronie startowej administratora lista liczona ze stanu organizacji, bez nowej tabeli: drugi
+5. **Pierwsze kroki.** Zrobione 2026-12-24 (`firstSteps` w `src/admin/first-steps.ts`,
+   `test/admin-first-steps.test.ts`). Na stronie startowej administratora lista liczona ze stanu organizacji, bez nowej tabeli: drugi
    administrator, zaproszenie zespołu, aplikacje, logowanie firmy, model, Slack; każdy z linkiem i stanem. Pokazuje tylko
    to, co firma może zrobić, a przy zaproszeniu uprzedza o Test users (D7). Znika, gdy wszystko jest gotowe.
 6. **Domena firmy (D4).** Na stronie **Sign-in**: dodanie domeny, rekord TXT do wpisania w DNS, „Check”, usunięcie
