@@ -35,6 +35,12 @@ export interface SuiteClient {
   serviceOnlyRoles?: string[];
   /** One line on what the application does, for the admin console's Applications page; not sent to Keycloak. */
   description?: string;
+  /**
+   * The application serves only one organization of the installation (SUITE_ORGANIZATION of DI Identity): the console
+   * offers it to no other (step 4 of docs/plan-administrator-firmy.md, D2). Removed when it serves many. Not sent to
+   * Keycloak.
+   */
+  singleOrganization?: boolean;
 }
 
 /** A public client of one product (no secret): its token is for `audience` only and carries only that client's roles. */

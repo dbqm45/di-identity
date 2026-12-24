@@ -26,14 +26,15 @@ const ENV = {
 const APPLICATIONS = suiteApplications(loadSuite(), ENV);
 const CONSOLE_URL = 'https://identity.example.com/admin';
 
-const setup = (over: { roles?: Record<string, string[]>; off?: string[]; consoleUrl?: string | null } = {}) => {
+const setup = (over: { roles?: Record<string, string[]>; off?: string[]; consoleUrl?: string | null; applications?: typeof APPLICATIONS; suiteOrganization?: string } = {}) => {
   const verifier = createVerifier({ issuer: ISSUER, audience: AUDIENCE, serviceClients: ['di-decision', 'di-channels'], fetchJwks: async () => JWKS });
   const app = buildApp({ version: 't', verifier, eventsSecret: SECRET, vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
   const asked: string[] = [];
   const roles = over.roles ?? { [`acme/${OLA}`]: ['di-decision:editor', 'di-release:viewer'] };
   applicationsRoutes(app, {
     verifier,
-    applications: APPLICATIONS,
+    applications: over.applications ?? APPLICATIONS,
+    ...(over.suiteOrganization ? { suiteOrganization: over.suiteOrganization } : {}),
     consoleUrl: over.consoleUrl === undefined ? CONSOLE_URL : over.consoleUrl,
     memberRoles: async (organization, sub) => {
       asked.push(`${organization}/${sub}`);
@@ -98,6 +99,17 @@ test('an application the organization turned off is left out; the console stays'
   assert.equal(apps[0], 'di-admin');
 });
 
+test('an application serving only SUITE_ORGANIZATION is left out for any other organization (step 4)', async () => {
+  const applications = APPLICATIONS.map((a) => ({ ...a, singleOrganization: a.clientId === 'di-decision' }));
+  const roles = { [`acme/${OLA}`]: ['di-decision:editor'], [`globex/${OLA}`]: ['di-decision:editor'] };
+  const { app } = setup({ applications, roles, suiteOrganization: 'acme' });
+  const apps = async (organization: string) => (await ask(app, `organization=${organization}&sub=${OLA}`)).json().applications.map((a: { app: string }) => a.app);
+  assert.ok((await apps('acme')).includes('di-decision'));
+  const other = await apps('globex');
+  assert.ok(!other.includes('di-decision'));
+  assert.ok(other.includes('di-channels'), 'DI Definition is still there for it');
+});
+
 test('without the console its tile has no address, but stays', async () => {
   const { app } = setup({ consoleUrl: null });
   assert.deepEqual((await ask(app, `organization=acme&sub=${OLA}`)).json().applications[0], { app: 'di-admin', name: 'Admin Console', url: null, access: true });
@@ -127,7 +139,7 @@ test('only a suite application with applications-reader may ask: not a person, a
 });
 
 test('applicationsFor: access means any role of that application, in the suite order', () => {
-  const list = applicationsFor({ applications: APPLICATIONS, consoleUrl: null, off: [], roles: ['di-definition:viewer'] });
+  const list = applicationsFor({ applications: APPLICATIONS, consoleUrl: null, off: [], roles: ['di-definition:viewer'], organization: 'acme' });
   assert.deepEqual(list.filter((a) => a.access).map((a) => a.app), ['di-admin', 'di-definition']);
   assert.deepEqual(list.slice(1).map((a) => a.app), APPLICATIONS.filter((a) => a.clientId !== 'di-admin').map((a) => a.clientId));
 });

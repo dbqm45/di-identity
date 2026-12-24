@@ -31,6 +31,8 @@ export interface Application {
   name: string;
   description: string;
   roles: string[];
+  /** Serves only SUITE_ORGANIZATION for now (`singleOrganization` in suite.json, D2). */
+  singleOrganization: boolean;
   /** Public clients that sign people in for this application (their tokens carry only its roles). */
   alsoVia: { clientId: string; name: string; description: string }[];
   /** The client whose token the application shows an organization's model gateway (AN14), if it has one. */
@@ -121,6 +123,7 @@ export function suiteApplications(suite: SuiteConfig, env: NodeJS.ProcessEnv, se
       name: c.name,
       description: c.description ?? '',
       roles: [...c.roles],
+      singleOrganization: c.singleOrganization === true,
       alsoVia: (suite.publicClients ?? []).filter((p) => p.audience === c.clientId).map((p) => ({ clientId: p.clientId, name: p.name, description: p.description ?? '' })),
       ...((suite.modelClients ?? []).find((m) => m.app === c.clientId) && { modelClient: suite.modelClients!.find((m) => m.app === c.clientId)!.clientId }),
       settings: settingsOf(c.clientId, env),

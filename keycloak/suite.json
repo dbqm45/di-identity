@@ -18,7 +18,8 @@
       "serviceOnlyRoles": [
         "decisions-reader"
       ],
-      "email": false
+      "email": false,
+      "singleOrganization": true
     },
     {
       "clientId": "di-definition",
@@ -32,7 +33,8 @@
       "serviceOnlyRoles": [
         "items-reader"
       ],
-      "email": false
+      "email": false,
+      "singleOrganization": true
     },
     {
       "clientId": "di-release",

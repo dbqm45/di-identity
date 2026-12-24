@@ -22,9 +22,13 @@ import { postgresAdminStore } from './admin/store.ts';
 import { modelAppClient, modelAppLinks } from './admin/model-connection.ts';
 import { modelConnectionRoutes } from './model-connection-api.ts';
 import { loadSuite } from './keycloak/configure.ts';
+import { suiteOrganizationOf } from './admin/packages.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const config = loadConfig(process.env, version);
+// The only organization the applications marked `singleOrganization` in suite.json serve (step 4 of
+// docs/plan-administrator-firmy.md); unset = every organization may use every application.
+const suiteOrganization = suiteOrganizationOf(process.env);
 const pool = createPool(config);
 await runMigrations(pool);
 
@@ -84,6 +88,7 @@ if (keycloakUrl && clientSecret) {
       const store = postgresAdminStore(pool);
       return (organization: string) => store.appsOff(organization);
     })(),
+    ...(suiteOrganization ? { suiteOrganization } : {}),
   });
 } else {
   app.log.warn('people lookup is off: set KEYCLOAK_URL and DI_IDENTITY_CLIENT_SECRET (or run: npm run identity -- secrets --env-file .env)');
@@ -139,6 +144,7 @@ if (keycloakUrl && clientSecret && adminSecret) {
     ...(channelsLink && 'base' in channelsLink ? { channelsSettings: channelsSettingsClient(channelsLink) } : {}),
     allowLocalProviders,
     modelApps: model.links.map((link) => modelAppClient(link)),
+    ...(suiteOrganization ? { suiteOrganization } : {}),
   });
   app.log.info(`admin console: ${publicUrl}/admin`);
 } else {

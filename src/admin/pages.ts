@@ -333,8 +333,10 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
  * whether each application is on in the organization, a button to turn it on or off, and the suite's packages.
  */
 export function appsBody(
-  org: string, apps: Application[], holders: { roles: Record<string, RoleHolders>; complete: boolean }, use: { on: Set<string>; csrf: string },
+  org: string, apps: Application[], holders: { roles: Record<string, RoleHolders>; complete: boolean },
+  use: { on: Set<string>; csrf: string; unavailable?: Map<string, string> },
 ): string {
+  const unavailable = use.unavailable ?? new Map<string, string>();
   const none: RoleHolders = { people: [], agents: [] };
   const base = `/admin/o/${escape(org)}/apps`;
   const nameOf = (id: string) => apps.find((a) => a.clientId === id)?.name ?? OUTSIDE[id]?.name ?? id;
@@ -342,9 +344,12 @@ export function appsBody(
     const isOn = use.on.has(a.clientId);
     const req = REQUIREMENTS.find((r) => r.app === a.clientId);
     const needs = req ? `<p class="muted">Needs ${escape(req.anyOf.map(nameOf).join(' or '))} on. ${escape(req.why)}</p>` : '';
+    const why = unavailable.get(a.clientId);
     const toggle = ALWAYS_ON.has(a.clientId)
       ? `${pill('ok', 'On')} <span class="muted">always</span>`
-      : `${isOn ? pill('ok', 'On') : pill('neutral', 'Off')} <form class="inline" method="post" action="${base}/${escape(a.clientId)}/${isOn ? 'turn-off' : 'turn-on'}">${csrfField(use.csrf)}<button type="submit">${isOn ? 'Turn off' : 'Turn on'}</button></form>`;
+      : why
+        ? `${pill('neutral', 'Not available')} <span class="muted">${escape(why)}</span>`
+        : `${isOn ? pill('ok', 'On') : pill('neutral', 'Off')} <form class="inline" method="post" action="${base}/${escape(a.clientId)}/${isOn ? 'turn-off' : 'turn-on'}">${csrfField(use.csrf)}<button type="submit">${isOn ? 'Turn off' : 'Turn on'}</button></form>`;
     const of = (role: string) => holders.roles[`${a.clientId}:${role}`] ?? none;
     const people = new Set(a.roles.flatMap((r) => of(r).people));
     const agents = new Set(a.roles.flatMap((r) => of(r).agents));
@@ -367,7 +372,7 @@ export function appsBody(
       ...a.readBy.map((c) => `<li>${escape(c.clientName)} can read from ${escape(c.targetName)} (role <code>${escape(c.role)}</code>)${c.why ? `: ${escape(c.why)}` : ''}.</li>`),
       ...(a.modelClient ? [`<li>${escape(a.name)} shows the organization's model gateway a token of <code>${escape(a.modelClient)}</code>, which has no role in the suite (AI model page).</li>`] : []),
     ];
-    return `<section class="app" data-app="${escape(a.clientId)}" data-on="${isOn}"><h2>${escape(a.name)} <span class="muted">${escape(a.clientId)}</span></h2>
+    return `<section class="app" data-app="${escape(a.clientId)}" data-on="${isOn}"${why ? ' data-available="false"' : ''}><h2>${escape(a.name)} <span class="muted">${escape(a.clientId)}</span></h2>
 <div class="toggle">${toggle}</div>${needs}
 ${a.description ? `<p>${escape(a.description)}</p>` : ''}<p>${settings}</p>
 <table><thead><tr><th>Role</th><th>People</th><th>Agents</th></tr></thead><tbody>${rows}</tbody></table>
@@ -379,15 +384,17 @@ ${a.description ? `<p>${escape(a.description)}</p>` : ''}<p>${settings}</p>
   const packages = packagesIn(use.on, known).map(({ pkg, on, off, outside }) => {
     const members = [
       ...on.map((id) => `${escape(nameOf(id))} ${pill('ok', 'on')}`),
-      ...off.map((id) => `${escape(nameOf(id))} ${pill('neutral', 'off')}`),
+      ...off.filter((id) => !unavailable.has(id)).map((id) => `${escape(nameOf(id))} ${pill('neutral', 'off')}`),
+      ...off.filter((id) => unavailable.has(id)).map((id) => `${escape(nameOf(id))} ${pill('neutral', 'not available')}`),
       ...outside.map((id) => `${escape(nameOf(id))} <span class="muted">(${escape(OUTSIDE[id]?.note ?? 'outside this console')})</span>`),
     ];
-    const state = off.length ? pill('waiting', `${off.length} off`) : pill('ok', 'complete');
+    const offHere = off.filter((id) => !unavailable.has(id)).length;
+    const state = offHere ? pill('waiting', `${offHere} off`) : off.length ? pill('neutral', 'not available') : pill('ok', 'complete');
     return `<section class="card" data-package="${escape(pkg.name)}"><h2>${escape(pkg.name)} ${state}</h2><p>${members.join(', ')}</p><p class="muted">${escape(pkg.why)}</p></section>`;
   });
   return `<h1>Applications</h1>
 <p>The suite's applications that sign people in through DI Identity, whether each is on in ${escape(org)}, the roles people and agents of ${escape(org)} hold in each, and the connections between applications that go through DI Identity. People get roles on the <a href="/admin/o/${escape(org)}/people">People</a> page.</p>
-<p class="muted">Each application works on its own, like one application of a suite bought alone. Turning one off here only stops this console from offering its roles; it needs nobody of ${escape(org)} to hold a role in it, and an application another one needs cannot be turned off while that one is on. Signing secrets, tokens and the state of each application's connections (GitHub, Jira, Slack, pdi and others) are managed in the application itself: open its settings.</p>
+<p class="muted">Each application works on its own, like one application of a suite bought alone. Turning one off here only stops this console from offering its roles; it needs nobody of ${escape(org)} to hold a role in it, and an application another one needs cannot be turned off while that one is on. An application that serves one organization of this suite for now is not available to the others until it serves many. Signing secrets, tokens and the state of each application's connections (GitHub, Jira, Slack, pdi and others) are managed in the application itself: open its settings.</p>
 <h2>Packages</h2><div class="cards">${packages.join('')}</div>
 ${partial}${cards.join('\n') || '<p class="muted">No applications.</p>'}`;
 }

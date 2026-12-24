@@ -49,8 +49,9 @@ Według planu pilota (2026-12-23) i `compose.yaml` w di-deploy:
 |---|---|---|
 | Sprintdeck, DI Channels | gotowe | etap 1, punkty 1 i 2; akcje DI Channels do DI Definition i DI Decision nadal tylko w `SUITE_ORGANIZATION` |
 | DI Release | gotowe | przestrzenie robocze, `tenants.suite_organization` |
-| DI Release Control, DI Definition, DI Decision | jedna organizacja | `OIDC_ORGANIZATION`, `CI_SUITE_ORGANIZATION`, `PDI_SUITE_ORGANIZATION` |
-| DI Quality | nie wiadomo | etap 1, punkt 6: do sprawdzenia |
+| DI Release Control | gotowe | koordynator 2026-12-24: kroki 1–5 jej planu, na prod 0.7.18 |
+| DI Quality | gotowe | koordynator 2026-12-24: od 0.1.8 (izolacja w CI, `qa login --organization`); kryteria z DI Definition dla drugiej organizacji dopiero po kroku 6 DI Definition |
+| DI Definition, DI Decision | jedna organizacja | `CI_SUITE_ORGANIZATION`, `PDI_SUITE_ORGANIZATION`; w `keycloak/suite.json` z `singleOrganization: true` (krok 4) |
 
 ## Izolacja organizacji
 
@@ -105,7 +106,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    administratorem.
 3. **Dodawanie po e-mailu w granicach organizacji (I2, D1).** Zrobione 2026-12-24 (`addableByEmail` w
    `src/keycloak/people.ts`, `test/directory-add.test.ts`). Test także na prawdziwym Keycloak.
-4. **Aplikacje dostępne dla firmy (D2, D3).** `singleOrganization` i `SUITE_ORGANIZATION`. Niedostępnej aplikacji nie da
+4. **Aplikacje dostępne dla firmy (D2, D3).** Zrobione 2026-12-24 (`unavailableIn` w `src/admin/packages.ts`,
+   `test/admin-availability.test.ts`). `singleOrganization` i `SUITE_ORGANIZATION`. Niedostępnej aplikacji nie da
    się włączyć, nadać w niej roli ani do niej zaprosić, a strona Applications mówi dlaczego. Znika też z listy
    `GET /api/suite/applications` (kształt odpowiedzi bez zmian).
    (Formularz po utworzeniu zaproszenia pokazywał też role wyłączonych aplikacji; poprawione w kroku 2.)
