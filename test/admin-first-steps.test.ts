@@ -17,7 +17,6 @@ const base: FirstStepsState = {
   domains: [],
   provider: false,
   model: false,
-  modelAllowed: true,
   slack: 'unknown',
 };
 const ids = (s: FirstStepsState) => firstSteps(s).map((x) => `${x.id}${x.done ? '+' : ''}`);
@@ -51,11 +50,10 @@ test('FS-02: done from the state: a second admin, a member, a role in an applica
   assert.doesNotMatch(firstSteps({ ...base, domains: ['acme.test'], provider: true }).find((s) => s.id === 'team')!.text, /test users/);
 });
 
-test('FS-03: only what the organization can do: no model before step 8, no Slack without DI Channels', () => {
+test('FS-03: only what the organization can do: no Slack without DI Channels', () => {
   // Without a domain the sign-in step says to add and confirm one first (step 6).
   assert.match(firstSteps(base).find((s) => s.id === 'sign-in')!.text, /TXT record/);
   assert.match(firstSteps({ ...base, domains: ['acme.test'] }).find((s) => s.id === 'sign-in')!.text, /acme\.test/);
-  assert.ok(!ids({ ...base, modelAllowed: false }).some((i) => i.startsWith('model')), 'gap I3: not for a second organization yet');
   const noChannels = new Set([...base.on].filter((a) => a !== 'di-channels'));
   assert.ok(!ids({ ...base, on: noChannels }).some((i) => i.startsWith('slack')));
   // A role only in an application that is off does not count.
@@ -98,13 +96,14 @@ test('FS-05: everything done: no list, the start page as before', async () => {
   assert.match(home, /Your apps/);
 });
 
-test('FS-06: a second organization (SUITE_ORGANIZATION is another): no AI model step, no Slack step while DI Channels is unavailable', async () => {
+test('FS-06: a second organization (SUITE_ORGANIZATION is another): the AI model step (step 8f), no Slack step while DI Channels is unavailable', async () => {
   const t = setup({ applications: APPS, suiteOrganization: 'acme' });
   t.people.get('globex')!.push({ id: '11111111-1111-4111-8111-111111111111', name: 'Adm Test', email: 'adm@acme.test', roles: ['di-admin:admin'], legacyRoles: [] });
   t.issuer.state.next = adminToken(['admin'], ['globex']);
   const { session } = await signIn(t.app, t.issuer);
   const list = section((await t.app.inject({ url: '/admin/o/globex', headers: { cookie: session! } })).body);
   assert.ok(list);
-  assert.doesNotMatch(list, /data-step="model"|data-step="slack"/);
+  assert.match(list, /data-step="model"/, 'gap I3 closed: every organization gets its own gateway audience');
+  assert.doesNotMatch(list, /data-step="slack"/);
   assert.match(list, /data-step="sign-in"/, 'globex has the domain globex.test');
 });

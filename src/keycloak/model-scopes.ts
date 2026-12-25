@@ -1,7 +1,7 @@
 import type { Admin } from './admin.ts';
 import type { SuiteConfig } from './configure.ts';
 
-/** The only audience a model client's token has without a scope (AN14); kept while gateways move (M2). */
+/** The prefix of each organization's gateway audience; since step 8f no token carries it bare (M2). */
 export const MODEL_GATEWAY_AUDIENCE = 'di-model-gateway';
 
 /**

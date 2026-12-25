@@ -87,7 +87,10 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
   zaczyna proponować model drugiej organizacji. Kroki 8b–8e muszą być wtedy na produkcji, bo aplikacja bez zakresu
   dostanie token, którego żaden gateway już nie przyjmie (bez wycieku, ale AI tej aplikacji przestaje działać).
   Organizacja suity nie ma dziś połączenia z modelem (konsola 2026-12-24: „Model from: nowhere”), więc żaden gateway
-  nie musi przechodzić na nowego odbiorcę.
+  nie musi przechodzić na nowego odbiorcę. W kodzie (DI Identity, PR do wydania): `configure` usuwa wszystkie mappery
+  klientów modelu, więc token bez zakresu nie ma odbiorcy, a z zakresem ma tylko `di-model-gateway:<alias>`; punkt
+  „Connect your AI model” w pierwszych krokach dostaje każda organizacja (bez `modelAllowed`). Na produkcji po
+  wydaniu i jednym `configure` na serwerze.
 - **8g. Gateway organizacji `di`** (decyzja właściciela 2026-12-24: do tego czasu AI w `di` zostaje wyłączone). Gateway
   tylko organizacji suity, nie gateway suity: inna firma podłącza swój (DS5). Od początku przyjmuje wyłącznie odbiorcę
   `di-model-gateway:di`, nigdy wspólnego.
@@ -100,7 +103,7 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
     kosztów.
 
 Kolejność: 8a, 8b, potem 8c–8e razem z planami wielodostępności tych aplikacji, potem 8f, na końcu 8g. Do 8f druga
-organizacja nie ustawia połączenia z modelem.
+organizacja nie ustawiała połączenia z modelem; od 8f może (z tokenem suity).
 
 ## Potrzeby wobec innych repozytoriów
 
