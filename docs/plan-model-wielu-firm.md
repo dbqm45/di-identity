@@ -99,8 +99,17 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
   - Klucz dostawcy tylko w środowisku gatewaya, nigdy w aplikacjach ani w DI Identity; przez Caddy tylko `/v1/models`
     i wywołania modelu.
   - Na koniec: **AI model** → *Connect a model* z `auth: suite_token`, „Check the model” w każdej aplikacji.
-  - Do decyzji przed krokiem: gdzie działa (serwis w `dbqm45/di-deploy` czy osobno), dostawca i model, adres, limit
-    kosztów.
+  - Decyzje właściciela 2026-12-25: usługa `model-gateway` w `dbqm45/di-deploy` na serwerze suity (Envoy za Caddy),
+    dostawca Anthropic, model domyślny `claude-opus-5-5`, adres `ai.deliveryintelligence.dev`, limit wydatków osobnego
+    workspace w Anthropic Console (50 USD miesięcznie) i limit zapytań na minutę w Envoy.
+  - Zrobione 2026-12-25 (dbqm45/di-deploy#124 i #125, na produkcji): gateway przyjmuje tylko `di-model-gateway:di`
+    od czterech klientów modelu i przepuszcza tylko `GET /v1/models` i `POST /v1/messages`; klucz Anthropic tylko w
+    `env/model-gateway.env`. #125 usunął adres gatewaya z aliasów Caddy w sieci suity: aplikacje słusznie odrzucają
+    gateway pod adresem prywatnym (`MODEL_ALLOW_PRIVATE`), więc idą przez adres publiczny. Konsola: połączenie z
+    `auth: suite_token`, protokół Anthropic, model domyślny `claude-opus-5-5`; DI Definition i DI Channels biorą model
+    z tej strony, „Check the model” przeszło (DI Definition, 1441 ms). DI Quality (`qa --assist`) i DI Decision (drugi
+    przegląd w tf) nie mają tras modelu dla konsoli: biorą adres i token przy uruchomieniu, więc potwierdzi je
+    pierwsze takie uruchomienie w `di`.
 
 Kolejność: 8a, 8b, potem 8c–8e razem z planami wielodostępności tych aplikacji, potem 8f, na końcu 8g. Do 8f druga
 organizacja nie ustawiała połączenia z modelem; od 8f może (z tokenem suity).
@@ -115,7 +124,7 @@ organizacja nie ustawiała połączenia z modelem; od 8f może (z tokenem suity)
 | 8d | `dbqm45/pdi` | krok 8d (zrobione, #377) |
 | 8e | `dbqm45/di-quality`, `dbqm45/qa-platform` | krok 8e (zrobione, #12 i #23); w planie wielodostępności DI Quality zalecenie „`app_key` do czasu odbiorcy organizacji” zostaje do kroku 8f |
 | 8f | — | tylko `configure`: organizacja suity nie ma gatewaya, nic nie przechodzi (zrobione, #78) |
-| 8g | `dbqm45/di-deploy` (do decyzji) | gateway organizacji `di` na `di-model-gateway:di` |
+| 8g | `dbqm45/di-deploy` | gateway organizacji `di` na `di-model-gateway:di` (zrobione, #124 i #125) |
 
 `dbqm45/di-deploy`: nic, poza wydaniami.
 
