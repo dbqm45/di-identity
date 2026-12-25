@@ -51,7 +51,8 @@ Według planu pilota (2026-12-23) i `compose.yaml` w di-deploy:
 | DI Release | gotowe | przestrzenie robocze, `tenants.suite_organization` |
 | DI Release Control | gotowe | koordynator 2026-12-24: kroki 1–5 jej planu, na prod 0.7.18 |
 | DI Quality | gotowe | koordynator 2026-12-24: od 0.1.8 (izolacja w CI, `qa login --organization`); kryteria z DI Definition dla drugiej organizacji dopiero po kroku 6 DI Definition |
-| DI Definition, DI Decision | jedna organizacja | `CI_SUITE_ORGANIZATION`, `PDI_SUITE_ORGANIZATION`; w `keycloak/suite.json` z `singleOrganization: true` (krok 4) |
+| DI Definition | gotowe | od 0.5.0 (plan wielodostępności w `dbqm45/ci_for_sdlc`, kroki 1–10); `singleOrganization` zdjęte 2026-12-25, więc DI Channels jest dostępny razem z nim (D3) |
+| DI Decision | jedna organizacja | `PDI_SUITE_ORGANIZATION`; kod gotowy, ale drugą organizację przyjmie dopiero po `PDI_REGISTRIES_PATH` na serwerze; w `keycloak/suite.json` z `singleOrganization: true` (krok 4) |
 
 ## Izolacja organizacji
 
@@ -111,6 +112,8 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    `test/admin-availability.test.ts`). `singleOrganization` i `SUITE_ORGANIZATION`. Niedostępnej aplikacji nie da
    się włączyć, nadać w niej roli ani do niej zaprosić, a strona Applications mówi dlaczego. Znika też z listy
    `GET /api/suite/applications` (kształt odpowiedzi bez zmian).
+   - 2026-12-25: pole zdjęte z DI Definition (wiele organizacji od 0.5.0); zostaje przy DI Decision do czasu
+     `PDI_REGISTRIES_PATH`. Test AV-07 sprawdza, że inna organizacja włącza DI Definition i DI Channels.
    (Formularz po utworzeniu zaproszenia pokazywał też role wyłączonych aplikacji; poprawione w kroku 2.)
 5. **Pierwsze kroki.** Zrobione 2026-12-24 (`firstSteps` w `src/admin/first-steps.ts`,
    `test/admin-first-steps.test.ts`). Na stronie startowej administratora lista liczona ze stanu organizacji, bez nowej tabeli: drugi

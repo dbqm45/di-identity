@@ -33,8 +33,7 @@
       "serviceOnlyRoles": [
         "items-reader"
       ],
-      "email": false,
-      "singleOrganization": true
+      "email": false
     },
     {
       "clientId": "di-release",
