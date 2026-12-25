@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.60] - 2026-12-25
+
+### Added
+
+- **admin:** make DI Definition available to every organization (#82)
+
 ## [0.1.59] - 2026-12-25
 
 ### Added
