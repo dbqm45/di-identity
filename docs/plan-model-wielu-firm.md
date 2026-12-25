@@ -36,7 +36,8 @@ Wniosek:
 - DI Channels ma lukę już dziś, jeśli druga organizacja z podłączonym Slackiem ustawi połączenie z modelem: przy
   `app_key` dostanie klucz instalacji, a przy `suite_token` token, którego jej gateway może użyć u innej organizacji.
 - DI Definition i DI Decision są bezpieczne, dopóki obsługują jedną organizację (`singleOrganization` w
-  `keycloak/suite.json`, krok 4). Problem wróci w kroku, w którym obsłużą wiele organizacji.
+  `keycloak/suite.json`, krok 4). Problem wróci w kroku, w którym obsłużą wiele organizacji. DI Definition ma od
+  kroku 8c osobny token na organizację i od 2026-12-25 nie ma już `singleOrganization`.
 - DI Quality obsługuje wiele organizacji i ma tę samą lukę przy `suite_token`: wydaje każdej organizacji ten sam
   token. Jej własny plan (`docs/plan-wielodostepnosc.md` w `dbqm45/di-quality`) zaleca na ten czas `app_key`. Przy
   `app_key` wysyła klucz osoby, a nie instalacji: ryzyko jest mniejsze, ale to samo (M4).

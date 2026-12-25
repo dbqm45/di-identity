@@ -192,7 +192,8 @@ z `SUITE_ORGANIZATION` usługi. Inna organizacja widzi na jego karcie „Not ava
 się go włączyć, nadać w nim roli ani do niego zaprosić, a `GET /api/suite/applications` go pomija (kształt odpowiedzi
 bez zmian). DI Channels jest niedostępny razem z nimi, gdy niedostępne są i DI Definition, i DI Decision. Rolę nadaną
 wcześniej da się odebrać. Bez `SUITE_ORGANIZATION` i w tej organizacji wszystko działa jak dotąd. Gdy aplikacja
-obsłuży wiele organizacji, pole znika w małym PR.
+obsłuży wiele organizacji, pole znika w małym PR. Dziś pole ma tylko DI Decision, do czasu `PDI_REGISTRIES_PATH` na
+serwerze; DI Definition obsługuje wiele organizacji od 0.5.0, więc DI Channels jest dostępny razem z nim.
 
 ### Połączone narzędzia (Connections, krok 1 i 1b)
 
