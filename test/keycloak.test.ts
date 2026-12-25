@@ -68,6 +68,62 @@ async function signInGoesTo(email: string): Promise<string> {
   return /name="password"/.test(await next.text()) ? 'password' : `status ${next.status}`;
 }
 
+/**
+ * A device sign-in (RFC 8628, PKCE) as `qa login` does it, with the browser step done through Keycloak's pages: the
+ * user code page if shown, the username and password pages and a consent page if shown. The suite's browser flow has
+ * no password page (DI1), so a caller binds the client to Keycloak's built-in `browser` flow first. Never leaves
+ * Keycloak. Returns the token answer of the first poll after the browser step.
+ */
+async function deviceSignIn(clientId: string, scope: string, username: string, password: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const started = await fetch(`${issuer}/protocol/openid-connect/auth/device`, {
+    method: 'POST',
+    body: new URLSearchParams({ client_id: clientId, scope, code_challenge: challenge, code_challenge_method: 'S256' }),
+  }).then(async (r) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> }));
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const jar = new Map<string, string>();
+  const browse = async (address: string, form?: Record<string, string>): Promise<string> => {
+    let next: string | null = address;
+    let body: URLSearchParams | undefined = form && new URLSearchParams(form);
+    for (let hops = 0; next && hops < 10; hops++) {
+      const res: Response = await fetch(next, {
+        method: body ? 'POST' : 'GET', redirect: 'manual', body,
+        headers: { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+      });
+      for (const c of res.headers.getSetCookie()) {
+        const [pair] = c.split(';');
+        const at = pair!.indexOf('=');
+        jar.set(pair!.slice(0, at), pair!.slice(at + 1));
+      }
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location) {
+        next = new URL(location, next).toString();
+        assert.equal(new URL(next).origin, new URL(issuer).origin, `the device sign-in left Keycloak for ${new URL(next).host}`);
+        body = undefined;
+        continue;
+      }
+      return res.text();
+    }
+    throw new Error('too many redirects in the device sign-in');
+  };
+  const actionOf = (html: string) => {
+    const action = /<form[^>]*action="([^"]+)"/.exec(html)?.[1]?.replaceAll('&amp;', '&');
+    assert.ok(action, `a form on the page: ${html.slice(0, 300)}`);
+    return new URL(action, issuer).toString();
+  };
+  let html = await browse(String(started.body.verification_uri_complete));
+  for (let step = 0; step < 6; step++) {
+    if (/name="device_user_code"/.test(html)) html = await browse(actionOf(html), { device_user_code: String(started.body.user_code) });
+    else if (/name="password"/.test(html)) html = await browse(actionOf(html), { username, password, credentialId: '' });
+    else if (/name="username"/.test(html)) html = await browse(actionOf(html), { username });
+    else if (/name="accept"/.test(html)) html = await browse(actionOf(html), { accept: 'Yes' });
+    else break;
+  }
+
+  return tokenRequest({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: clientId, device_code: String(started.body.device_code), code_verifier: verifier });
+}
+
 /** Redirect addresses of a product client in the shared realm `suite`, or null when that realm does not exist yet. */
 async function sharedRedirects(clientId: string): Promise<string[] | null> {
   const realms = await admin.call<{ realm: string }[]>('GET', '');
@@ -305,6 +361,79 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     assert.deepEqual(claims.resource_access, { 'di-quality': { roles: ['editor'] } });
     assert.equal(claims.email, undefined);
     await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-quality:editor' });
+  });
+
+  // `qa login --organization <alias>` (dbqm45/qa-platform#22, step 5 of docs/plan-wielodostepnosc.md in dbqm45/di-quality):
+  // a person in two organizations asks for `openid organization:<alias>` and must get that organization alone, with its
+  // roles, also after a refresh. DI Quality 0.2.0 refuses a person token naming several (409), so this shape is relied
+  // on. docs/plan-role-per-organizacja.md saw both an empty object and the right claim for this scope; this pins it.
+  await t.test('qa login --organization: a device sign-in for one organization carries that one alone, also refreshed', async (st) => {
+    const other = `${run}-q`;
+    await createOrganization(admin, { realm: suite.realm, alias: other, name: `Test ${other}`, domain: `${other}.test` });
+    assert.equal(await addMember(admin, { realm: suite.realm, organization: other, who: `ola@${run}.test` }), true);
+    const [cli] = await admin.call<{ id: string }[]>('GET', `${R}/clients?clientId=di-quality`);
+    const quality = cli!.id;
+    const inGroup = async (alias: string, role: string) => {
+      const org = await organizationByAlias(admin, suite.realm, alias);
+      const group = await admin.create(`${R}/organizations/${org.id}/groups`, { name: `di-quality-${role}` });
+      const roleRep = await admin.call<Record<string, unknown>>('GET', `${R}/clients/${quality}/roles/${role}`);
+      await admin.call('POST', `${R}/organizations/${org.id}/groups/${group}/role-mappings/clients/${quality}`, [roleRep]);
+      await admin.call('PUT', `${R}/organizations/${org.id}/groups/${group}/members/${person}`);
+    };
+    // Whatever happens below, the tests after this one see the person in one organization and without groups.
+    const own = await organizationByAlias(admin, suite.realm, run);
+    st.after(async () => {
+      for (const g of await admin.call<{ id: string }[]>('GET', `${R}/organizations/${own.id}/groups`)) await admin.call('DELETE', `${R}/organizations/${own.id}/groups/${g.id}`);
+      const second = await organizationByAlias(admin, suite.realm, other);
+      await admin.call('DELETE', `${R}/organizations/${second.id}`).catch(() => {});
+    });
+    await inGroup(run, 'editor');
+    await inGroup(other, 'admin');
+    // The suite's browser flow sends a person with a password to Google (DI1); for this test only, the CLI client signs
+    // in on Keycloak's built-in password pages, as the manual check of qa-platform#22 did. The token is the same.
+    const [cliClient] = await admin.call<(Record<string, unknown> & { id: string })[]>('GET', `${R}/clients?clientId=di-quality-cli`);
+    const builtIn = (await admin.call<{ id: string; alias: string }[]>('GET', `${R}/authentication/flows`)).find((f) => f.alias === 'browser');
+    assert.ok(cliClient && builtIn);
+    const overrides = cliClient.authenticationFlowBindingOverrides ?? {};
+    await admin.call('PUT', `${R}/clients/${cliClient.id}`, { ...cliClient, authenticationFlowBindingOverrides: { ...overrides, browser: builtIn.id } });
+    st.after(async () => {
+      const [now] = await admin.call<(Record<string, unknown> & { id: string })[]>('GET', `${R}/clients?clientId=di-quality-cli`);
+      await admin.call('PUT', `${R}/clients/${cliClient.id}`, { ...now, authenticationFlowBindingOverrides: overrides });
+    });
+
+    type Claims = { azp?: string; organization?: Record<string, { resource_access?: Record<string, { roles: string[] }> }> };
+    const claimsOf = (jwt: unknown) => JSON.parse(Buffer.from(String(jwt).split('.')[1] ?? '', 'base64url').toString()) as Claims;
+    const signIn = async (scope: string) => {
+      const tokens = await deviceSignIn('di-quality-cli', scope, `ola-${run}`, 'test-only');
+      assert.equal(tokens.status, 200, JSON.stringify(tokens.body));
+      return tokens.body;
+    };
+    const rolesByOrganization = (claims: Claims) =>
+      Object.fromEntries(Object.entries(claims.organization ?? {}).map(([alias, o]) => [alias, o.resource_access?.['di-quality']?.roles ?? []]));
+
+    // As qa asks without --organization: both organizations, each with its own role.
+    assert.deepEqual(rolesByOrganization(claimsOf((await signIn('openid organization:*')).access_token)), { [run]: ['editor'], [other]: ['admin'] });
+
+    for (const [alias, role] of [[run, 'editor'], [other, 'admin']] as const) {
+      const tokens = await signIn(`openid organization:${alias}`);
+      const first = claimsOf(tokens.access_token);
+      assert.equal(first.azp, 'di-quality-cli');
+      assert.deepEqual(rolesByOrganization(first), { [alias]: [role] }, `${alias}: ${JSON.stringify(first.organization)}`);
+      assert.ok(String(tokens.scope).split(' ').includes(`organization:${alias}`), String(tokens.scope));
+      // qa refreshes without a scope parameter (the session keeps the one asked at sign-in): twice, as qa-platform#22 did.
+      let refresh = String(tokens.refresh_token);
+      for (const round of [1, 2]) {
+        const again = await tokenRequest({ grant_type: 'refresh_token', client_id: 'di-quality-cli', refresh_token: refresh });
+        assert.equal(again.status, 200, JSON.stringify(again.body));
+        assert.deepEqual(rolesByOrganization(claimsOf(again.body.access_token)), { [alias]: [role] }, `${alias}, refresh ${round}`);
+        refresh = String(again.body.refresh_token);
+      }
+      // The same token, as DI Quality reads it: exactly one organization where the person sends runs.
+      const verifier = createVerifier({ issuer, audience: 'di-quality', authorizedParties: ['di-quality-cli'], fetchJwks: discoveryJwks(issuer) });
+      const id = await verifier.verify(String(tokens.access_token));
+      assert.deepEqual(id.organizations, [alias]);
+      assert.deepEqual(rolesIn(id, alias), [role]);
+    }
   });
 
   // `tf login` of DI Agent Factory (dbqm45/tf, S4): a device code like qa login, but for DI Decision (pdi's read API)
