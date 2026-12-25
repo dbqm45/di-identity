@@ -87,10 +87,10 @@ Każdy krok to osobny PR w swoim repozytorium po sygnale właściciela: najpierw
   zaczyna proponować model drugiej organizacji. Kroki 8b–8e muszą być wtedy na produkcji, bo aplikacja bez zakresu
   dostanie token, którego żaden gateway już nie przyjmie (bez wycieku, ale AI tej aplikacji przestaje działać).
   Organizacja suity nie ma dziś połączenia z modelem (konsola 2026-12-24: „Model from: nowhere”), więc żaden gateway
-  nie musi przechodzić na nowego odbiorcę. W kodzie (DI Identity, PR do wydania): `configure` usuwa wszystkie mappery
+  nie musi przechodzić na nowego odbiorcę. Zrobione 2026-12-25 (dbqm45/di-identity#78, DI Identity 0.1.59 na
+  produkcji, `configure` uruchomione na serwerze): `configure` usuwa wszystkie mappery
   klientów modelu, więc token bez zakresu nie ma odbiorcy, a z zakresem ma tylko `di-model-gateway:<alias>`; punkt
-  „Connect your AI model” w pierwszych krokach dostaje każda organizacja (bez `modelAllowed`). Na produkcji po
-  wydaniu i jednym `configure` na serwerze.
+  „Connect your AI model” w pierwszych krokach dostaje każda organizacja (bez `modelAllowed`).
 - **8g. Gateway organizacji `di`** (decyzja właściciela 2026-12-24: do tego czasu AI w `di` zostaje wyłączone). Gateway
   tylko organizacji suity, nie gateway suity: inna firma podłącza swój (DS5). Od początku przyjmuje wyłącznie odbiorcę
   `di-model-gateway:di`, nigdy wspólnego.
@@ -114,7 +114,7 @@ organizacja nie ustawiała połączenia z modelem; od 8f może (z tokenem suity)
 | 8c | `dbqm45/ci_for_sdlc` | krok 8c w kroku 5 planu wielodostępności (zrobione, #200) |
 | 8d | `dbqm45/pdi` | krok 8d (zrobione, #377) |
 | 8e | `dbqm45/di-quality`, `dbqm45/qa-platform` | krok 8e (zrobione, #12 i #23); w planie wielodostępności DI Quality zalecenie „`app_key` do czasu odbiorcy organizacji” zostaje do kroku 8f |
-| 8f | — | tylko `configure`: organizacja suity nie ma gatewaya, nic nie przechodzi |
+| 8f | — | tylko `configure`: organizacja suity nie ma gatewaya, nic nie przechodzi (zrobione, #78) |
 | 8g | `dbqm45/di-deploy` (do decyzji) | gateway organizacji `di` na `di-model-gateway:di` |
 
 `dbqm45/di-deploy`: nic, poza wydaniami.
