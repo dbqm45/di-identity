@@ -693,12 +693,13 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const ofIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-definition'], fetchJwks: discoveryJwks(issuer) }).verify(String(definition.body.access_token));
     assert.deepEqual([...ofIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
     // At an organization's model gateway DI Definition, DI Channels, DI Quality (for qa) and DI Decision (for the second review) show a token of their own model client (AN14): no
-    // role in any suite service, no person claim, audience di-model-gateway only, so no suite service accepts it.
+    // role in any suite service, no person claim and, without an organization's scope, no audience at all (step 8f), so
+    // neither a suite service nor any organization's gateway accepts it.
     for (const model of ['di-definition-model', 'di-channels-model', 'di-quality-model', 'di-decision-model']) {
       const gateway = await tokenRequest({ grant_type: 'client_credentials', client_id: model, client_secret: await secretOf(model) });
       assert.equal(gateway.status, 200, model);
       const gatewayClaims = JSON.parse(Buffer.from(String(gateway.body.access_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
-      assert.equal(gatewayClaims.aud, MODEL_GATEWAY_AUDIENCE);
+      assert.equal(gatewayClaims.aud, undefined, `${model}: no shared di-model-gateway since step 8f`);
       assert.equal(gatewayClaims.azp, model);
       for (const claim of ['resource_access', 'realm_access', 'organization', 'kind', 'owner', 'email', 'name', 'preferred_username', 'clientHost', 'clientAddress']) assert.equal(gatewayClaims[claim], undefined, `${model} ${claim}`);
       for (const audience of ['di-identity', 'di-decision', 'di-definition', 'di-channels', 'di-quality']) {
@@ -759,9 +760,9 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
       const claims = JSON.parse(Buffer.from(String(res.body.access_token).split('.')[1] ?? '', 'base64url').toString()) as Record<string, unknown>;
       return { aud: claims.aud, scope: claims.scope };
     };
-    assert.deepEqual(await audOf(), { aud: MODEL_GATEWAY_AUDIENCE, scope: '' }, 'without a scope: as before (M2)');
+    assert.deepEqual(await audOf(), { aud: undefined, scope: '' }, 'without a scope: no audience (step 8f, M2)');
     const mine = await audOf(modelScopeName(run));
-    assert.deepEqual([...(mine.aud as string[])].sort(), [MODEL_GATEWAY_AUDIENCE, `${MODEL_GATEWAY_AUDIENCE}:${run}`].sort());
+    assert.equal(mine.aud, `${MODEL_GATEWAY_AUDIENCE}:${run}`, "only the organization's own audience");
     assert.equal(mine.scope, '', 'the scope stays out of the token');
     assert.deepEqual(await audOf(modelScopeName(`${run}-nobody`)), { error: 'invalid_scope' });
 
@@ -791,7 +792,7 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
       await admin.call('DELETE', `${R}/organizations/${org.id}`);
     });
     await ensureModelScope(admin, suite, fresh);
-    assert.ok(((await audOf(modelScopeName(fresh))).aud as string[]).includes(`${MODEL_GATEWAY_AUDIENCE}:${fresh}`));
+    assert.equal((await audOf(modelScopeName(fresh))).aud, `${MODEL_GATEWAY_AUDIENCE}:${fresh}`);
     const quality = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-quality-model', client_secret: secrets.get(secretVariable('di-quality-model'))!, scope: modelScopeName(fresh) });
     assert.equal(quality.status, 200, 'every model client may ask for it');
   });

@@ -69,7 +69,8 @@ Przegląd znalazł trzy luki:
   organizacji: gateway firmy A mógłby przez 5 minut użyć go u firmy B (opisane w [`gateway-modelu.md`](gateway-modelu.md),
   „Ograniczenie”). Zalecany tam klucz w aplikacji też jest jeden na instalację. Jeśli aplikacja wysyła go pod adres
   dowolnej organizacji, firma podająca swój adres dostanie cudzy klucz. **Do sprawdzenia w DI Channels, DI Definition,
-  DI Decision i DI Quality.** Do tego czasu druga firma nie powinna ustawiać połączenia z modelem.
+  DI Decision i DI Quality.** Zamknięta krokami 8a–8f [planu modelu](plan-model-wielu-firm.md): każda organizacja ma
+  własnego odbiorcę, a wspólnego nie ma; klucz instalacji nadal tylko dla organizacji suity (M3).
 
 ## Decyzje do podjęcia
 

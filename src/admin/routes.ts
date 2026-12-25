@@ -340,8 +340,6 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     const steps = isAdmin
       ? await Promise.all([input.directory.domains(org), input.directory.provider(org), input.store.modelConnection(org)]).then(([domains, provider, model]) => firstSteps({
         org, people, on, domains, provider: Boolean(provider), model: Boolean(model),
-        // Gap I3: a second organization does not set up its model before step 8.
-        modelAllowed: !input.suiteOrganization || org === input.suiteOrganization,
         slack: connected?.find((t) => t.id === 'slack')?.state ?? 'unknown',
       }))
       : [];

@@ -66,8 +66,10 @@ export interface SuitePublicClient {
 /**
  * The suite token an application sends to an organization's model gateway (AN14, contract 0.40.0, auth `suite_token`).
  * The gateway is the organization's, outside the suite: the application's own service token has roles in other suite
- * services, so it never goes there. This client's token has no role, no person claim and only the audience
- * MODEL_GATEWAY_AUDIENCE; the gateway checks it with the suite's keys and `azp`.
+ * services, so it never goes there. This client's token has no role and no person claim; its only audience is the
+ * organization's `di-model-gateway:<alias>`, asked with the scope `model-gateway-<alias>` (step 8a). Since step 8f a
+ * token without that scope has no audience at all, so no gateway takes it. The gateway checks it with the suite's keys,
+ * the audience and `azp`.
  */
 export interface SuiteModelClient {
   clientId: string;
@@ -77,7 +79,7 @@ export interface SuiteModelClient {
   why?: string;
 }
 
-/** The audience of a model gateway client's token without a scope; one per organization with its scope (step 8a). */
+/** The prefix of an organization's gateway audience, `di-model-gateway:<alias>` (step 8a); no token carries it bare. */
 export { MODEL_GATEWAY_AUDIENCE } from './model-scopes.ts';
 /**
  * Scopes of a model gateway client: only `basic` (`sub`; `azp` names the client anyway). Not `service_account`, whose
@@ -402,7 +404,8 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
   }
 
   // Model gateway clients (AN14): confidential, client credentials only, no full scope, no role on the service account
-  // (any found is removed: the token leaves the suite), audience MODEL_GATEWAY_AUDIENCE only.
+  // (any found is removed: the token leaves the suite) and no mapper of their own: the audience comes only from an
+  // organization's scope. Step 8f removes the shared audience `di-model-gateway` that earlier runs gave them (M2).
   for (const c of suite.modelClients ?? []) {
     const body = {
       clientId: c.clientId,
@@ -426,11 +429,7 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     else id = await admin.create(`${R}/clients`, body);
 
     const mappers = await admin.call<Named[]>('GET', `${R}/clients/${id}/protocol-mappers/models`);
-    const audience = mapper('audience', 'oidc-audience-mapper', { 'included.custom.audience': MODEL_GATEWAY_AUDIENCE, 'access.token.claim': 'true', 'introspection.token.claim': 'true' });
-    for (const m of mappers) if (m.name !== 'audience') await admin.call('DELETE', `${R}/clients/${id}/protocol-mappers/models/${m.id}`);
-    const old = mappers.find((m) => m.name === 'audience');
-    if (old) await admin.call('PUT', `${R}/clients/${id}/protocol-mappers/models/${old.id}`, { ...audience, id: old.id });
-    else await admin.call('POST', `${R}/clients/${id}/protocol-mappers/models`, audience);
+    for (const m of mappers) await admin.call('DELETE', `${R}/clients/${id}/protocol-mappers/models/${m.id}`);
 
     const want = new Set(MODEL_CLIENT_SCOPES);
     const have = await admin.call<Named[]>('GET', `${R}/clients/${id}/default-client-scopes`);
@@ -450,7 +449,7 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     for (const m of Object.values(mappings.clientMappings ?? {})) {
       if (m.mappings?.length) await admin.call('DELETE', `${R}/users/${sa.id}/role-mappings/clients/${m.id}`, m.mappings);
     }
-    log(`model client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.app} at a model gateway, audience ${MODEL_GATEWAY_AUDIENCE}, no roles)`);
+    log(`model client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.app} at a model gateway, audience ${MODEL_GATEWAY_AUDIENCE}:<alias> by scope only, no roles)`);
   }
 
   // One scope per organization for a token to its model gateway (step 8a of docs/plan-model-wielu-firm.md, M1, M5).

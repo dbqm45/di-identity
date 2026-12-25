@@ -1,8 +1,8 @@
 /**
  * The first steps of an organization's administrator (step 5 of docs/plan-administrator-firmy.md), worked out from
  * the organization's state each time the start page opens: no table of its own, nothing to tick off by hand. Only
- * the steps the organization can take now: the AI model waits for gap I3 (step 8)
- * outside SUITE_ORGANIZATION, Slack needs DI Channels on and available.
+ * the steps the organization can take now: Slack needs DI Channels on and available. The AI model step is for every
+ * organization since step 8f of docs/plan-model-wielu-firm.md (each has its own gateway audience; gap I3 closed).
  */
 export interface FirstStepsState {
   org: string;
@@ -15,8 +15,6 @@ export interface FirstStepsState {
   provider: boolean;
   /** The organization has a connection to its AI model. */
   model: boolean;
-  /** The organization may set up its AI model now (not a second organization while gap I3 is open). */
-  modelAllowed: boolean;
   /** Slack as the sidebar's Connected section last read it from DI Channels. */
   slack: 'attention' | 'connected' | 'not_connected' | 'unknown';
 }
@@ -64,12 +62,10 @@ export function firstSteps(s: FirstStepsState): FirstStep[] {
       ? `Connect your own OIDC or SAML provider: people with an address at ${s.domains.join(', ')} then sign in there.`
       : 'Add your company\'s domain and confirm it with a TXT record in its DNS, then connect your own OIDC or SAML provider.',
   });
-  if (s.modelAllowed) {
-    steps.push({
-      id: 'model', title: 'Connect your AI model', href: page('model'), done: s.model,
-      text: 'Give the address of your organization\'s model gateway; the suite\'s applications use it for their AI features.',
-    });
-  }
+  steps.push({
+    id: 'model', title: 'Connect your AI model', href: page('model'), done: s.model,
+    text: 'Give the address of your organization\'s model gateway; the suite\'s applications use it for their AI features.',
+  });
   if (s.on.has(CHANNELS)) {
     steps.push({
       id: 'slack', title: 'Connect Slack', href: page('channels'), done: s.slack === 'connected',

@@ -27,7 +27,7 @@ dostawcy. Token to JWT wydany przez DI Identity klientowi modelu tej aplikacji (
 |---|---|
 | nagłówek | `alg` = `RS256`, `typ` = `JWT`, `kid` = identyfikator klucza z JWKS |
 | `iss` | `https://<adres DI Identity>/realms/suite`, na serwerze z di-deploy `https://${ID_DOMAIN}/realms/suite` |
-| `aud` | lista: `di-model-gateway:<alias>` twojej organizacji (o token z tym odbiorcą aplikacja prosi zakresem `model-gateway-<alias>`, krok 8a [planu](plan-model-wielu-firm.md)) i wspólny `di-model-gateway`. Wspólny zostaje do kroku 8f. Token bez zakresu ma tylko `di-model-gateway`, jako napis |
+| `aud` | `di-model-gateway:<alias>` twojej organizacji, jako napis (o token z tym odbiorcą aplikacja prosi zakresem `model-gateway-<alias>`, krok 8a [planu](plan-model-wielu-firm.md)). Od kroku 8f nie ma wspólnego `di-model-gateway`; token bez zakresu nie ma żadnego odbiorcy |
 | `azp` | klient modelu aplikacji: `di-definition-model` (DI Definition), `di-channels-model` (DI Channels), `di-quality-model` (`qa --assist`; token wydaje DI Quality, a do gatewaya wysyła go polecenie `qa` z komputera osoby albo z CI) albo `di-decision-model` (drugi przegląd DI Decision; token wydaje odbiornik pdi, a do gatewaya wysyła go przebieg fazy fabryki agentów) |
 | `sub` | identyfikator konta usługowego tego klienta, stały w jednej instalacji suity |
 | `typ` | `Bearer` |
@@ -45,7 +45,7 @@ nigdy nie trafia do gatewaya.
 |---|---|
 | wydawca (issuer) | `https://<adres DI Identity>/realms/suite` |
 | klucze (JWKS) | `https://<adres DI Identity>/realms/suite/protocol/openid-connect/certs` (także w `jwks_uri` dokumentu `/.well-known/openid-configuration` tego wydawcy) |
-| odbiorca (audience) | `di-model-gateway:<alias>` twojej organizacji, nigdy sam `di-model-gateway`. Wyjątek: gateway organizacji suity (`SUITE_ORGANIZATION`) przyjmuje go do kroku 8f, bo aplikacje proszą o zakres organizacji dopiero od kroków 8b–8e |
+| odbiorca (audience) | `di-model-gateway:<alias>` twojej organizacji, nigdy sam `di-model-gateway` (od kroku 8f żaden token go nie ma) |
 | dozwolone `azp` | aplikacje, które gateway ma obsługiwać: `di-definition-model`, `di-channels-model`, `di-quality-model`, `di-decision-model` |
 | algorytm | tylko `RS256` |
 | tolerancja zegara | najwyżej 60 s (przykład: 30 s) |
@@ -61,8 +61,8 @@ dopiero wtedy, gdy ma je obsługiwać. Z `azp` gateway może też liczyć koszt 
    szyfrujący `RSA-OAEP`, który do podpisów się nie nadaje). Algorytm z listy ustalonej w gatewayu (`RS256`), nigdy z
    nagłówka tokenu przyjęty na wiarę: nie `none`, nie `HS256`.
 3. `iss` dokładnie równy wydawcy (bez końcowego `/`).
-4. `aud` zawiera `di-model-gateway:<alias>` twojej organizacji. Token, który ma tylko `di-model-gateway` albo odbiorcę
-   innej organizacji, jest dla innego gatewaya: 401 albo 403.
+4. `aud` zawiera `di-model-gateway:<alias>` twojej organizacji. Token bez odbiorcy albo z odbiorcą innej organizacji
+   jest dla innego gatewaya: 401 albo 403.
 5. `azp` jest na liście dozwolonych. Sam odbiorca nie wystarcza: to `azp` mówi, która aplikacja woła.
 6. `exp` w przyszłości (z tolerancją zegara), `nbf` jeśli jest.
 7. Odmowa bez treści tokenu: 401 dla braku tokenu, złego podpisu, obcego wydawcy i wygasłego tokenu; 401 albo 403
@@ -92,12 +92,11 @@ dla każdej organizacji i `org create` dla nowej, a prosić o niego mogą tylko 
 `invalid_scope`, czyli żadnego tokenu. Gateway, który przyjmuje tylko swojego odbiorcę, odrzuca token wydany dla
 innej organizacji.
 
-Aplikacje zaczną prosić o zakres w krokach 8b (DI Channels), 8c (DI Definition), 8d (DI Decision) i 8e (DI Quality).
-Do tego czasu ich tokeny mają tylko wspólny `di-model-gateway`, więc gateway innej organizacji niż organizacja suity
-nie powinien jeszcze przyjmować tokenów suity: wybiera klucz w aplikacji. Klucz instalacji DI Channels, DI Definition i
-DI Decision jest jednak tylko dla organizacji suity (M3), więc działa wtedy jedynie `qa --assist` z kluczem osoby. W
-kroku 8f gateway organizacji suity przechodzi na `di-model-gateway:<alias>`, a `configure` zdejmuje wspólnego
-odbiorcę.
+Aplikacje proszą o zakres od kroków 8b (DI Channels), 8c (DI Definition), 8d (DI Decision) i 8e (DI Quality). Od
+kroku 8f `configure` zdejmuje z klientów modelu wspólnego odbiorcę `di-model-gateway`: token bez zakresu nie ma
+żadnego odbiorcy, więc żaden gateway go nie przyjmie. Każda organizacja może więc ustawić gateway z tokenem suity. Klucz
+instalacji DI Channels, DI Definition i DI Decision nadal jest tylko dla organizacji suity (M3); przy `app_key` inna
+organizacja korzysta jedynie z `qa --assist` z kluczem osoby.
 
 ## Przykład: Envoy
 
@@ -144,7 +143,7 @@ Krok 8a (2026-12-24): ten sam obraz Envoy z plikiem przykładu, w którym odbior
 | Token `di-channels-model` | Wynik |
 |---|---|
 | `scope=model-gateway-acme` | 200 |
-| bez zakresu (tylko `di-model-gateway`) | 403 `Audiences in Jwt are not allowed` |
+| bez zakresu (wtedy tylko `di-model-gateway`; od kroku 8f bez odbiorcy) | 403 `Audiences in Jwt are not allowed` |
 | `scope=model-gateway-globex` (odbiorca innej organizacji) | 403 `Audiences in Jwt are not allowed` |
 
 W Keycloak: klucz `rsa-generated` o niższym priorytecie od aktywnego jest w JWKS, ale nie podpisuje; klucz ustawiony

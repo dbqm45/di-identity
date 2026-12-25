@@ -105,8 +105,8 @@ Logowanie przez suitę klientem `di-admin` (kod z PKCE). Każda osoba z organiza
 `APP_URL_<CLIENT_ID>`; „More in the suite”: reszta, bez dostępu). Administrator widzi nad nimi „First steps”
 ([plan](docs/plan-administrator-firmy.md), krok 5). To lista liczona przy każdym otwarciu ze stanu organizacji, bez
 własnej tabeli: drugi administrator, zaproszenie zespołu (bez własnego logowania firmy z uwagą o Test users w Google,
-D7), aplikacje i role, logowanie firmy (tylko z domeną), model AI (nie dla drugiej organizacji przed krokiem 8, luka
-I3) i Slack (tylko z włączonym i dostępnym DI Channels). Każdy punkt ma link i stan. Lista znika, gdy wszystko jest
+D7), aplikacje i role, logowanie firmy (tylko z domeną), model AI (każda organizacja od kroku 8f, luka I3 zamknięta)
+i Slack (tylko z włączonym i dostępnym DI Channels). Każdy punkt ma link i stan. Lista znika, gdy wszystko jest
 zrobione. Strony konsoli i każda zmiana wymagają
 `di-admin:admin` w danej organizacji (bez tej roli: 403 z linkiem do strony startowej); widać tylko organizacje ze
 swojego tokenu; agent nie dostaje sesji; ostatni administrator organizacji nie odbierze sobie tej roli i nie usunie siebie.
@@ -298,7 +298,8 @@ aplikacje suity używają w tej organizacji — własny gateway organizacji albo
 - Administrator konsoli podaje adres (https; http tylko na localhost, gdy konsola sama działa lokalnie; bez `/v1`,
   bez użytkownika, hasła i zapytania) i sposób uwierzytelnienia: token suity (gateway sprawdza token konta usługowego
   aplikacji kluczami JWKS suity) albo klucz w każdej aplikacji. Token suity to token osobnego klienta aplikacji z
-  `modelClients` (np. `di-definition-model`): bez ról, z odbiorcą `di-model-gateway`; gateway sprawdza podpis, `iss`,
+  `modelClients` (np. `di-definition-model`): bez ról, z odbiorcą `di-model-gateway:<alias>` organizacji, o który
+  aplikacja prosi zakresem `model-gateway-<alias>` (bez zakresu token nie ma odbiorcy); gateway sprawdza podpis, `iss`,
   `aud` i `azp`. Własny token usługowy aplikacji (z rolami w innych usługach suity) nigdy nie trafia do gatewaya.
 - „Read the model list” i „Check the model” robi aplikacja, nie DI Identity: konto usługowe `di-identity` ma role
   administracyjne realmu, więc jego token nigdy nie wychodzi poza suitę, a usługa tożsamości nie łączy się z żadnym
@@ -315,8 +316,8 @@ aplikacje suity używają w tej organizacji — własny gateway organizacji albo
   `model_connection_removed`. Usunięcie pyta najpierw; aplikacje wracają wtedy do własnych ustawień.
 - Krok 3: trasy ma DI Definition (od 0.1.93); dopóki żadna aplikacja ich nie ma, strona zapisuje adres, a odczyt
   listy mówi, że nie ma połączonej aplikacji.
-- Krok 4: jak gateway organizacji ma przyjmować token suity (wydawca, JWKS, odbiorca `di-model-gateway`, `azp`,
-  czas trzymania kluczy, ograniczenie bez organizacji w tokenie) i sprawdzony przykład dla Envoy:
+- Krok 4: jak gateway organizacji ma przyjmować token suity (wydawca, JWKS, odbiorca `di-model-gateway:<alias>`,
+  `azp`, czas trzymania kluczy) i sprawdzony przykład dla Envoy:
   [`docs/gateway-modelu.md`](docs/gateway-modelu.md).
 
 ### Strona logowania bez hasła (DI1)
