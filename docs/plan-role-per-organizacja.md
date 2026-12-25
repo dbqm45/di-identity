@@ -65,6 +65,10 @@ Wnioski:
 - `organization:<alias>` z mapperem grup daje pusty obiekt (26.7.5), a wynik zależy od miejsca i kolejności mapperów,
   więc krok 2 przypina wybrany wariant testem na prawdziwym Keycloaku (osoba w dwóch organizacjach, agent, token ID),
   a przy każdej zmianie wersji Keycloak test to sprawdza.
+- W realmie z `configure` (26.7) `organization:<alias>` daje poprawny claim: tylko tę organizację z jej rolami, także po
+  dwóch odświeżeniach tokenu. Pilnuje tego test „qa login --organization” w `test/keycloak.test.ts` (logowanie
+  urządzeniem `di-quality-cli`, osoba w dwóch organizacjach), bo DI Quality od 0.2.0 odrzuca token osoby z kilkoma
+  organizacjami (`dbqm45/di-quality`, krok 6 planu wielodostępności).
 
 ### Przejście bez przerwy (czysty realm, 26.7.5)
 
