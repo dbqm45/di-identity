@@ -123,6 +123,10 @@ Każdy krok to osobny PR po sygnale właściciela: najpierw czerwone testy, pote
    `007_pending_domains.sql`, `test/admin-domains.test.ts`). Na stronie **Sign-in**: dodanie domeny, rekord TXT do wpisania w DNS, „Check”, usunięcie
    nieużywanej domeny. Do Keycloak trafia dopiero potwierdzona. Nowa migracja na oczekujące domeny; odmowa dla domeny
    zajętej nie mówi, przez kogo. Domeny ustawione przez `org create` zostają bez zmian.
+   - 2026-12-26: sprawdzone na serwerze z prawdziwym DNS (Cloudflare). Domena testowa
+     `txt-check.deliveryintelligence.dev` w organizacji `di`: po dodaniu rekordu
+     `_di-suite.txt-check.deliveryintelligence.dev` „Check” przeniósł ją do potwierdzonych; potem usunięta z
+     konsoli. Kontener usługi odpytuje więc publiczny DNS systemowym resolverem bez zmian w konfiguracji.
 7. **Zaproszenie pierwszego administratora.** Zrobione 2026-12-24 (`inviteFirstAdmin` w `src/admin/owner-invitation.ts`,
    `test/owner-invitation.test.ts`). Polecenie `org invite-admin <alias>` wypisuje jednorazowy link z rolą
    `di-admin:admin`. Osoba loguje się raz i od razu jest administratorem, a wiersz 3 przeglądu znika. Etap 2, krok 1.
