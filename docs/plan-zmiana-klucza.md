@@ -1,6 +1,6 @@
 # Zmiana klucza podpisu realmu suity: plan (DO3)
 
-Stan: projekt do decyzji (2026-12-27). Decyzja DO3 w dbqm45/pdi `docs/decyzje.md`: polecenie w `configure` DI
+Stan: przyjęty 2026-12-27 (decyzje K1–K6). Decyzja DO3 w dbqm45/pdi `docs/decyzje.md`: polecenie w `configure` DI
 Identity zmienia klucz podpisu realmu bez odrzuconych tokenów, zanim organizacja podłączy pierwszy prawdziwy gateway
 modelu. Od qa 0.3.3 `qa scenario draft` pyta gateway organizacji domyślnie, więc ten moment jest blisko.
 
@@ -24,7 +24,7 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
   nieznanym `kid` ich nie pobiera (opis w `gateway-modelu.md`). Pozostałe aplikacje sprawdzi krok 1.
 - Keycloak nie podaje daty utworzenia klucza; polecenie musi ją zapisać samo.
 
-## Decyzje do podjęcia
+## Decyzje (przyjęte 2026-12-27)
 
 - **K1. Cztery polecenia zamiast jednego.** Zmiana trwa co najmniej dobę, więc jedno polecenie jej nie przeprowadzi:
   - `keys status`: klucze RSA realmu (nazwa, `kid`, priorytet, aktywny czy pasywny, wiek) i który podpisuje;
