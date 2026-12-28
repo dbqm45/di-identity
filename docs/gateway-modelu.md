@@ -76,11 +76,12 @@ dopiero wtedy, gdy ma je obsługiwać. Z `azp` gateway może też liczyć koszt 
   nieznany `kid`** (nie ma takiej opcji; sprawdzone): token podpisany nowym kluczem dostaje 401, dopóki klucze nie
   zostaną odświeżone. Inne gatewaye mogą pobierać klucze przy nieznanym `kid`; wtedy niech robią to najwyżej raz na
   kilka minut, żeby obce tokeny nie wywoływały zapytań do DI Identity.
-- Suita dziś nie zmienia klucza podpisu: realm ma jeden klucz `RS256` od uruchomienia, a polecenia do jego zmiany
-  jeszcze nie ma (stan realmu zmienia tylko `configure`, nie ręczne kliknięcia w konsoli Keycloak). Propozycja, jak
-  to zrobić bez odrzuconych tokenów u gatewaya, który trzyma klucze najwyżej 10 minut: nowy klucz najpierw pojawia się
-  w JWKS bez podpisywania (w Keycloak niższy priorytet niż aktywny), podpisuje dopiero po co najmniej godzinie, a stary
-  zostaje w JWKS jako pasywny co najmniej tyle, ile żyje najdłuższy token. Oba zachowania Keycloak sprawdzono (niżej).
+- Klucz podpisu zmieniają polecenia `keys` DI Identity ([README](../README.md#zmiana-klucza-podpisu-realmu),
+  [plan](plan-zmiana-klucza.md)): nowy klucz najpierw pojawia się w JWKS bez podpisywania (niższy priorytet niż
+  aktywny), podpisuje dopiero po co najmniej godzinie, a stary zostaje w JWKS jako pasywny co najmniej dobę. Gateway,
+  który odświeża klucze co najwyżej 10 minut, nie odrzuci więc żadnego tokenu. Tylko przy wycieku klucza
+  (`--emergency`) nowy klucz podpisuje od razu: Envoy może wtedy odrzucać tokeny do 10 minut, a tokeny podpisane
+  starym kluczem przestają działać od razu po `keys retire --emergency`.
 
 ## Odbiorca dla każdej organizacji (krok 8a)
 

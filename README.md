@@ -403,6 +403,25 @@ npm run identity -- configure
 npm run identity -- secrets --env-file .env          # lokalnie; pdi: sdlc up robi to samo do ~/.sdlc/env
 ```
 
+### Zmiana klucza podpisu realmu
+
+Tokeny dostępu i tokeny ID podpisuje klucz `RS256` realmu. Zmienia się go w trzech krokach rozłożonych na dobę,
+żeby żadna aplikacja ani gateway modelu nie odrzucił tokenu ([plan](docs/plan-zmiana-klucza.md), decyzja DO3):
+
+```sh
+docker compose run --rm admin keys status     # klucze, który podpisuje i następny krok z godziną
+docker compose run --rm admin keys add        # nowy klucz w JWKS, jeszcze nie podpisuje
+docker compose run --rm admin keys promote    # po co najmniej 60 min: nowy podpisuje, stary pasywny w JWKS
+docker compose run --rm admin keys retire     # po co najmniej 24 h: klucze pasywne usunięte
+```
+
+Polecenie przed czasem odmawia i podaje, kiedy można je uruchomić. Czas jest w nazwie klucza
+(`suite-rsa-<UTC>`, a po `promote` poprzedni dostaje `-passive-<UTC>`), bo Keycloak nie zapisuje w kluczu daty ani
+własnych pól. Przy wycieku klucza: `keys add`, `keys promote --emergency` (aplikacje mogą odrzucać tokeny nowego
+klucza do 5 minut, gatewaye na Envoy do 10), `keys retire --emergency` (tokeny podpisane starym kluczem przestają
+działać od razu). Sesje zostają: tokeny odświeżania podpisuje klucz HMAC, którego te polecenia nie zmieniają, tak
+jak klucza szyfrującego. `configure` kluczy nie zmienia (test w `test/signing-keys.test.ts`).
+
 Klucz agenta: para RSA, do Keycloak trafia tylko publiczny JWK (polecenie odrzuca klucz z częścią prywatną).
 Prywatny klucz zostaje u tego, kto uruchamia agenta, poza kontenerem fazy (DZ9).
 

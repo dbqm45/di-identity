@@ -18,7 +18,7 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
 - Tokeny z podpisem `RS256`: tokeny dostępu osób i kont usługowych (`configure` ustawia realmowi
   `accessTokenLifespan` = `personTokenSeconds` = 300 s; agenci mają `agentTokenSeconds` = 600 s) i tokeny ID.
   Tokeny odświeżania i offline Keycloak podpisuje kluczem HMAC (`hmac-generated-hs512`), więc zmiana klucza RSA
-  ich nie dotyczy (krok 2 potwierdzi to na naszej wersji Keycloak).
+  ich nie dotyczy (potwierdzone w kroku 2 na Keycloak 26.7: sesja sprzed zmiany odświeża się po `retire`).
 - Pamięć JWKS w suicie: DI Identity i szablon usługi (`src/auth/oidc.ts`) trzymają klucze godzinę i pobierają je
   ponownie przy nieznanym `kid`, najwyżej co 5 minut. Gateway na Envoy 1.36 trzyma je najwyżej 10 minut i przy
   nieznanym `kid` ich nie pobiera (opis w `gateway-modelu.md`). Pozostałe aplikacje sprawdzi krok 1.
@@ -33,15 +33,17 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
   - `keys retire`: usuwa klucze pasywne dłużej niż okno z K3.
   Każde polecenie mówi, co zrobi i kiedy można uruchomić następne. `configure` kluczy nie zmienia i nie usuwa (test).
 - **K2. Czas w nazwie klucza.** Nazwa komponentu `suite-rsa-<UTC utworzenia>`, a przy `promote` poprzedni klucz
-  dostaje dopisek `-passive-<UTC>`. Jeśli krok 2 pokaże, że Keycloak zachowuje własne pole w konfiguracji komponentu,
-  czas idzie tam, a nazwa zostaje krótka.
+  dostaje dopisek `-passive-<UTC>`. Krok 2 sprawdził, że Keycloak 26.7 nie zachowuje własnego pola w konfiguracji
+  komponentu, więc czas zostaje w nazwie; zmiana nazwy nie zmienia `kid`.
 - **K3. Okna czasu.** `promote` dopiero po co najmniej 60 minutach od `add`: najdłuższa pamięć JWKS w suicie to
   godzina, a Envoy trzyma 10 minut. `retire` dopiero po co najmniej 24 godzinach pasywności: token dostępu żyje
   najwyżej 600 s, ale token ID służy jako `id_token_hint` przy wylogowaniu przez całą sesję SSO, której domyślny
   maksymalny czas w Keycloak to 10 godzin. Polecenie odmawia przed czasem i podaje, ile zostało.
 - **K4. Wyciek klucza.** `keys promote --emergency` pomija okno 60 minut i przed wykonaniem pisze, co się stanie:
   aplikacje odrzucą tokeny nowego klucza najwyżej przez 5 minut, a gatewaye na Envoy najwyżej przez 10. Stary klucz
-  przy wycieku usuwa `keys retire --emergency`, a aktywne sesje kończą się wtedy razem z nim.
+  przy wycieku usuwa `keys retire --emergency`: tokeny dostępu i tokeny ID, które podpisał, przestają działać od
+  razu, a sesje zostają, bo tokeny odświeżania podpisuje klucz HMAC (poprawione w kroku 2; wcześniej plan mówił, że
+  sesje się kończą).
 - **K5. Poza zakresem.** Klucz HMAC (`hmac-generated-hs512`, tokeny odświeżania; jego zmiana kończy wszystkie
   sesje) i klucz szyfrujący `rsa-enc-generated`.
 - **K6. Rytm.** Pierwsza zmiana zaraz po wdrożeniu, jako próba na prod, potem raz w roku (przypomnienie w kalendarzu
@@ -58,7 +60,8 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
    z testami tabelarycznymi; test z Keycloak w CI przechodzi cały cykl z podanym zegarem: po `add` JWKS ma dwa klucze,
    a tokeny podpisuje stary `kid`; `promote` przed 60 minutami odmawia, potem tokeny podpisuje nowy `kid`, a stary
    zostaje w JWKS; `retire` przed 24 godzinami odmawia, potem JWKS ma jeden klucz; `configure` po każdym kroku niczego
-   nie zmienia. Bez nowej funkcji wszystko działa jak dziś. Dokumentacja: README i `gateway-modelu.md`.
+   nie zmienia. Bez nowej funkcji wszystko działa jak dziś. Dokumentacja: README i `gateway-modelu.md`. Zrobione
+   2026-12-28 (`test/signing-keys.test.ts`; cykl sprawdza też, że sesja sprzed zmiany odświeża się po `retire`).
 3. **Wdrożenie**: nowa wersja DI Identity przez di-deploy (`IDENTITY_TAG`) i wpis w `suite.yaml`.
 4. **Pierwsza zmiana na prod** (⚠️ właściciel, na serwerze obok Keycloak): `keys status`, `keys add`, po godzinie
    `keys promote`, po dobie `keys retire`. Wcześniej próba na lokalnym Dockerze z realmem z `configure`. Wynik i daty
