@@ -14,6 +14,10 @@
  *   npm run identity -- agent list --org <alias>
  *   npm run identity -- agent disable <client-id> | agent enable <client-id>
  *   npm run identity -- agent disable-all --org <alias>          # kill switch of the organization (AN6)
+ *   npm run identity -- keys status                              # the realm's RS256 signing keys and the next step
+ *   npm run identity -- keys add                                 # a new key in the JWKS, not signing yet
+ *   npm run identity -- keys promote [--emergency]               # ≥ 60 min after add: the new key signs
+ *   npm run identity -- keys retire [--emergency]                # ≥ 24 h after promote: passive keys deleted
  *
  * Environment: KEYCLOAK_URL (internal, e.g. http://keycloak:8080), KEYCLOAK_ADMIN_USERNAME, KEYCLOAK_ADMIN_PASSWORD;
  * for configure also GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and REDIRECT_<CLIENT_ID> (see .env.example); for
@@ -31,6 +35,7 @@ import { addMember } from './keycloak/people.ts';
 import { grantOrgRole, revokeOrgRole } from './keycloak/org-roles.ts';
 import { migrateRoles } from './keycloak/migrate-roles.ts';
 import { clientSecrets, writeEnvFile } from './keycloak/secrets.ts';
+import { addKey, describeKey, EMERGENCY_PROMOTE, EMERGENCY_RETIRE, nextStep, promoteKey, retireKeys, signingKeys } from './keycloak/signing-keys.ts';
 
 const need = (name: string): string => {
   const v = process.env[name]?.trim();
@@ -56,6 +61,38 @@ async function main(argv: string[]): Promise<void> {
   const suite = loadSuite();
   const admin = keycloakAdmin({ url: need('KEYCLOAK_URL'), username: need('KEYCLOAK_ADMIN_USERNAME'), password: need('KEYCLOAK_ADMIN_PASSWORD') });
   const [area, action, ...rest] = argv;
+  if (area === 'keys') {
+    // Changing the signing key (docs/plan-zmiana-klucza.md): `--emergency` is a switch, not an option with a value.
+    const emergency = rest.includes('--emergency');
+    const unknown = rest.filter((a) => a !== '--emergency');
+    if (unknown.length || (emergency && action !== 'promote' && action !== 'retire')) throw new Error('usage: keys status | add | promote [--emergency] | retire [--emergency]');
+    const show = async () => {
+      const now = new Date();
+      const keys = await signingKeys(admin, suite.realm);
+      for (const k of keys) console.log(`  ${describeKey(k, now)}`);
+      console.log(`  ${nextStep(keys, now)}`);
+    };
+    if (action === 'status') return show();
+    if (action === 'add') {
+      const k = await addKey(admin, suite.realm);
+      console.log(`✓ added ${k.name} (kid ${k.kid}): in the JWKS, not signing yet`);
+      return show();
+    }
+    if (action === 'promote') {
+      if (emergency) console.log(`! ${EMERGENCY_PROMOTE}`);
+      const { promoted, demoted } = await promoteKey(admin, suite.realm, { emergency });
+      console.log(`✓ ${promoted.name} (kid ${promoted.kid}) signs; ${demoted.name} is passive and stays in the JWKS`);
+      return show();
+    }
+    if (action === 'retire') {
+      if (emergency) console.log(`! ${EMERGENCY_RETIRE}`);
+      const { removed, kept } = await retireKeys(admin, suite.realm, { emergency });
+      for (const k of removed) console.log(`✓ removed ${k.name} (kid ${k.kid})`);
+      for (const { key, reason } of kept) console.log(`  kept ${key.name}: ${reason}`);
+      return show();
+    }
+    throw new Error('usage: keys status | add | promote [--emergency] | retire [--emergency]');
+  }
   const { positional, flags } = options(rest);
   const flag = (name: string): string => {
     const v = flags.get(name)?.[0];
