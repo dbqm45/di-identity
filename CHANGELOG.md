@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.61] - 2026-12-28
+
+### Added
+
+- **keycloak:** change the realm signing key with keys commands (#86)
+
 ## [0.1.60] - 2026-12-25
 
 ### Added
