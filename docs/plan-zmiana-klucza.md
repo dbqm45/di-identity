@@ -52,7 +52,8 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
 1. **Przegląd odbiorców JWKS.** Dla każdej aplikacji, która sprawdza tokeny suity (DI Identity, DI Definition, DI
    Decision, DI Release, DI Release Control, DI Channels, DI Quality, Sprintdeck): czy wybiera klucz po `kid`, czy
    trzyma JWKS najwyżej godzinę i czy pobiera go ponownie przy nieznanym `kid`. Tabela trafia do tego planu; aplikacja,
-   która tego nie spełnia, dostaje poprawkę w swoim repozytorium przed krokiem 4.
+   która tego nie spełnia, dostaje poprawkę w swoim repozytorium przed krokiem 4. Zrobione 2026-12-28: tabela
+   w sekcji „Odbiorcy JWKS”, jedna poprawka (dbqm45/pdi#380).
 2. **DI Identity: polecenia `keys`** (`src/keycloak/signing-keys.ts`, `src/cli.ts`). Reguły czasu jako czysta funkcja
    z testami tabelarycznymi; test z Keycloak w CI przechodzi cały cykl z podanym zegarem: po `add` JWKS ma dwa klucze,
    a tokeny podpisuje stary `kid`; `promote` przed 60 minutami odmawia, potem tokeny podpisuje nowy `kid`, a stary
@@ -62,6 +63,38 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
 4. **Pierwsza zmiana na prod** (⚠️ właściciel, na serwerze obok Keycloak): `keys status`, `keys add`, po godzinie
    `keys promote`, po dobie `keys retire`. Wcześniej próba na lokalnym Dockerze z realmem z `configure`. Wynik i daty
    trafiają do tego planu.
+
+## Odbiorcy JWKS (krok 1, 2026-12-28)
+
+Sprawdzone w kodzie głównych gałęzi. „Pamięć” to najdłuższy czas, przez który aplikacja ufa kluczowi, którego suita
+już nie publikuje („brak”: JWKS czytany przy każdym logowaniu); „nieznany `kid`” to najczęstsze ponowne pobranie
+JWKS, gdy token wskazuje nowy klucz.
+
+| Aplikacja | Gdzie | Tokeny | Pamięć | Nieznany `kid` | Wynik |
+| --- | --- | --- | --- | --- | --- |
+| DI Identity | `src/auth/oidc.ts` | dostępu | 1 h | co 5 min | spełnia |
+| DI Quality | `src/auth/oidc.ts` (z szablonu) | dostępu | 1 h | co 5 min | spełnia |
+| DI Definition | `suite-criteria.ts` | dostępu kont usługowych | 1 h | co 5 min | spełnia |
+| DI Definition | `suite-login.ts` | ID przy logowaniu | brak | nie dotyczy | spełnia |
+| DI Decision | `mcp_auth.py` (serwer MCP) | dostępu | bez końca; po poprawce 1 h | co 5 min | pdi#380 |
+| DI Decision | `suite_login.py` | ID przy logowaniu | brak | nie dotyczy | spełnia |
+| DI Release | `server/lib/suite-oidc.js` | ID przy logowaniu | brak | nie dotyczy | spełnia |
+| DI Release Control | `src/auth/oidc.ts` (openid-client 6) | ID z punktu tokenów | bez JWKS | — | nie dotyczy |
+| DI Channels | — | nie sprawdza tokenów suity | — | — | nie dotyczy |
+| Sprintdeck | Supabase Auth (Supabase Cloud) | ID przy logowaniu | poza naszym kodem | — | próba w kroku 4 |
+| Gateway modelu | Envoy, [`gateway-modelu.md`](gateway-modelu.md) | dostępu | 10 min | nie pobiera | okno 60 min (K3) |
+
+- DI Decision przed poprawką czytał JWKS ponownie tylko przy nieznanym `kid`. Klucz usunięty z JWKS (`keys retire`
+  albo klucz, który wyciekł, K4) działał więc w serwerze MCP aż do restartu. Po poprawce klucze żyją godzinę jak
+  w DI Identity, a przy niedostępnym Keycloak zostają poprzednie z kolejną próbą po 5 minutach.
+- DI Release Control: openid-client 6 nie sprawdza podpisu tokenu ID, który przychodzi wprost z punktu tokenów
+  Keycloak przez TLS (bez `enableNonRepudiationChecks`), więc zmiana klucza go nie dotyczy. Wylogowanie podaje
+  `id_token_hint`, które sprawdza Keycloak (24 godziny w K3).
+- Sprintdeck oddaje token ID do Supabase Auth (`grant_type=id_token`, dostawca `keycloak`), które samo czyta JWKS
+  Keycloak. Supabase CLI uruchamia ten sam serwer logowania, więc próba na lokalnym Dockerze w kroku 4 obejmuje też
+  logowanie do Sprintdecka przed `promote` i po nim.
+- Klienci, którzy tylko pobierają tokeny i ich nie sprawdzają (qa `login`, tf `second_review.py`, menu aplikacji
+  w DI Release i DI Release Control), nie potrzebują zmian.
 
 ## Czego nie robi
 
