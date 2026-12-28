@@ -65,7 +65,11 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
 3. **Wdrożenie**: nowa wersja DI Identity przez di-deploy (`IDENTITY_TAG`) i wpis w `suite.yaml`.
 4. **Pierwsza zmiana na prod** (⚠️ właściciel, na serwerze obok Keycloak): `keys status`, `keys add`, po godzinie
    `keys promote`, po dobie `keys retire`. Wcześniej próba na lokalnym Dockerze z realmem z `configure`. Wynik i daty
-   trafiają do tego planu.
+   trafiają do tego planu. W toku: próba lokalna 2026-12-28 (`promote` przed czasem odmówił); na prod `keys add`
+   2026-12-28 15:01 UTC (`suite-rsa-20261228T1501Z`), `keys promote` 17:03 UTC (poprzedni klucz pasywny jako
+   `rsa-generated-passive-20261228T1703Z`). Po `promote` nowe logowanie w oknie prywatnym przeszło w Admin Console,
+   DI Decision, DI Release, DI Definition, DI Release Control, DI Quality i Sprintdecku, a logi usług z 30 minut nie
+   miały odrzuconego tokenu. `keys retire` najwcześniej 2026-12-29 17:03 UTC.
 
 ## Odbiorcy JWKS (krok 1, 2026-12-28)
 
@@ -84,7 +88,7 @@ JWKS, gdy token wskazuje nowy klucz.
 | DI Release | `server/lib/suite-oidc.js` | ID przy logowaniu | brak | nie dotyczy | spełnia |
 | DI Release Control | `src/auth/oidc.ts` (openid-client 6) | ID z punktu tokenów | bez JWKS | — | nie dotyczy |
 | DI Channels | — | nie sprawdza tokenów suity | — | — | nie dotyczy |
-| Sprintdeck | Supabase Auth (Supabase Cloud) | ID przy logowaniu | poza naszym kodem | — | próba w kroku 4 |
+| Sprintdeck | Supabase Auth (Supabase Cloud) | ID przy logowaniu | poza naszym kodem | — | spełnia (krok 4, logowanie po `promote`) |
 | Gateway modelu | Envoy, [`gateway-modelu.md`](gateway-modelu.md) | dostępu | 10 min | nie pobiera | okno 60 min (K3) |
 
 - DI Decision przed poprawką czytał JWKS ponownie tylko przy nieznanym `kid`. Klucz usunięty z JWKS (`keys retire`
