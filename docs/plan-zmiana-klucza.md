@@ -1,8 +1,9 @@
 # Zmiana klucza podpisu realmu suity: plan (DO3)
 
-Stan: przyjęty 2026-12-27 (decyzje K1–K6). Decyzja DO3 w dbqm45/pdi `docs/decyzje.md`: polecenie w `configure` DI
-Identity zmienia klucz podpisu realmu bez odrzuconych tokenów, zanim organizacja podłączy pierwszy prawdziwy gateway
-modelu. Od qa 0.3.3 `qa scenario draft` pyta gateway organizacji domyślnie, więc ten moment jest blisko.
+Stan: zrobiony 2026-12-29 (przyjęty 2026-12-27, decyzje K1–K6; kroki 1–4 niżej). Decyzja DO3 w dbqm45/pdi
+`docs/decyzje.md`: polecenie w `configure` DI Identity zmienia klucz podpisu realmu bez odrzuconych tokenów, zanim
+organizacja podłączy pierwszy prawdziwy gateway modelu. Od qa 0.3.3 `qa scenario draft` pyta gateway organizacji
+domyślnie, więc ten moment jest blisko.
 
 ## Problem
 
@@ -65,11 +66,12 @@ zmieniony naraz daje odrzucone tokeny wszędzie, dopóki pamięć nie wygaśnie.
 3. **Wdrożenie**: nowa wersja DI Identity przez di-deploy (`IDENTITY_TAG`) i wpis w `suite.yaml`.
 4. **Pierwsza zmiana na prod** (⚠️ właściciel, na serwerze obok Keycloak): `keys status`, `keys add`, po godzinie
    `keys promote`, po dobie `keys retire`. Wcześniej próba na lokalnym Dockerze z realmem z `configure`. Wynik i daty
-   trafiają do tego planu. W toku: próba lokalna 2026-12-28 (`promote` przed czasem odmówił); na prod `keys add`
+   trafiają do tego planu. Zrobione: próba lokalna 2026-12-28 (`promote` przed czasem odmówił); na prod `keys add`
    2026-12-28 15:01 UTC (`suite-rsa-20261228T1501Z`), `keys promote` 17:03 UTC (poprzedni klucz pasywny jako
    `rsa-generated-passive-20261228T1703Z`). Po `promote` nowe logowanie w oknie prywatnym przeszło w Admin Console,
    DI Decision, DI Release, DI Definition, DI Release Control, DI Quality i Sprintdecku, a logi usług z 30 minut nie
-   miały odrzuconego tokenu. `keys retire` najwcześniej 2026-12-29 17:03 UTC.
+   miały odrzuconego tokenu. `keys retire` 2026-12-29 (po 17:03 UTC) usunął `rsa-generated-passive-20261228T1703Z`;
+   realm ma jeden klucz `RS256`, `suite-rsa-20261228T1501Z`. Następna zmiana według K6 za rok, w grudniu 2027.
 
 ## Odbiorcy JWKS (krok 1, 2026-12-28)
 
