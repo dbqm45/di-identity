@@ -471,18 +471,20 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
       'GET', `${R}/clients/${c.id}/evaluate-scopes/generate-example-access-token?userId=${person}&scope=openid`,
     );
     assert.equal(claims.azp, 'di-agent-factory-cli');
-    // DI Identity is an extra audience without any of its roles (AN16 step 2): `tf update` reads the agent permissions
-    // matrix with this token. A mapper of an audience no longer listed goes at the next configure.
-    assert.deepEqual([claims.aud].flat().sort(), ['di-decision', 'di-identity']);
+    // DI Identity and DI Definition are extra audiences without any of their roles (AN16 step 2, AN12 step 4): `tf
+    // update` reads the agent permissions matrix and tf's intake a story's accepted findings with this token. A mapper
+    // of an audience no longer listed goes at the next configure.
+    assert.deepEqual([claims.aud].flat().sort(), ['di-decision', 'di-definition', 'di-identity']);
     assert.deepEqual(claims.resource_access, { 'di-decision': { roles: ['editor'] } });
     const mapperNames = async () => (await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/protocol-mappers/models`)).map((m) => m.name).sort();
     assert.ok((await mapperNames()).includes('audience-di-identity'));
+    assert.ok((await mapperNames()).includes('audience-di-definition'));
     await admin.call('POST', `${R}/clients/${c.id}/protocol-mappers/models`, {
       name: 'audience-di-release', protocol: 'openid-connect', protocolMapper: 'oidc-audience-mapper',
       config: { 'included.client.audience': 'di-release', 'access.token.claim': 'true' },
     });
     await configure(admin, suite, {});
-    assert.deepEqual((await mapperNames()).filter((n) => n.startsWith('audience-')), ['audience-di-identity']);
+    assert.deepEqual((await mapperNames()).filter((n) => n.startsWith('audience-')), ['audience-di-definition', 'audience-di-identity']);
     assert.equal(claims.email, undefined);
     await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-decision:editor' });
   });
