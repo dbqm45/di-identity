@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.63] - 2026-12-30
+
+### Added
+
+- **keycloak:** give tf login tokens the di-definition audience (#90)
+
 ## [0.1.62] - 2026-12-30
 
 ### Added
