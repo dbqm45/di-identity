@@ -104,7 +104,8 @@
         "admin",
         "people-reader",
         "applications-reader",
-        "model-connection-reader"
+        "model-connection-reader",
+        "agent-permissions-reader"
       ],
       "email": false
     }
@@ -138,8 +139,11 @@
     {
       "clientId": "di-agent-factory-cli",
       "name": "DI Agent Factory CLI",
-      "description": "Signs a person in to the tf command on their own computer with a code typed in the browser; its tokens carry only DI Decision's roles.",
+      "description": "Signs a person in to the tf command on their own computer with a code typed in the browser; its tokens carry only DI Decision's roles, and DI Identity's audience for the agent permissions matrix.",
       "audience": "di-decision",
+      "extraAudiences": [
+        "di-identity"
+      ],
       "redirectUris": [],
       "deviceGrant": true,
       "offlineSession": {
@@ -147,7 +151,7 @@
         "maxSeconds": 1209600,
         "why": "tf reads pdi at the start of every agent session (the inbox and the suite decision copy, DA4); owner's decision 2026-12-07 (S4, variant A): the same limits as di-decision-mcp, ending after 24 h without use and after 14 days at most."
       },
-      "why": "`tf login` of DI Agent Factory (dbqm45/tf, S4): the device authorization grant (RFC 8628) with PKCE S256, so it works over SSH and needs no local web server. The token is for DI Decision only (pdi's read API and MCP); pdi accepts a person's token from this client as from di-decision-mcp. No secret, no email (DI3)."
+      "why": "`tf login` of DI Agent Factory (dbqm45/tf, S4): the device authorization grant (RFC 8628) with PKCE S256, so it works over SSH and needs no local web server. The token is for DI Decision only (pdi's read API and MCP); pdi accepts a person's token from this client as from di-decision-mcp. No secret, no email (DI3). AN16 step 2 (dbqm45/pdi docs/plan-an16-uprawnienia-agentow.md, decision 6): DI Identity is an extra audience without any of its roles, so `tf update` reads the organization's agent permissions matrix with the same token; DI Identity accepts this client's person tokens on that route only."
     }
   ],
   "modelClients": [
@@ -276,6 +280,13 @@
         "di-identity:model-connection-reader"
       ],
       "why": "reads the organization's model connection (address, authentication, chosen models; never a key) and passes it to the agent factory's second review of requirements and architecture, the fourth application of AN14 (contract 0.40.1, decision DS5)"
+    },
+    {
+      "client": "di-decision",
+      "roles": [
+        "di-identity:agent-permissions-reader"
+      ],
+      "why": "reads the organization's agent permissions matrix and marks the agent audit records of agents that acted above their level (AN16 step 4, contract 0.45.0)"
     }
   ],
   "identityServiceAccount": {

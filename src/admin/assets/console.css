@@ -94,3 +94,7 @@ a.ac-app:hover { background: var(--hover); border-color: var(--neutral-line); }
    logo gets a small initials tile. */
 .ac-conn .dis-pill { height: 22px; padding: 0 8px 0 6px; font-size: var(--text-meta-size); }
 .ac-tile-18 { width: 18px; height: 18px; border-radius: var(--radius-sm); font-size: var(--text-meta-size); }
+/* A table wider than the page (the agent permissions matrix) scrolls inside its own region, never the page. */
+.ac-scroll { overflow-x: auto; max-width: 100%; margin: 0 0 var(--space-4); }
+.ac-scroll > table { width: auto; min-width: 100%; margin: 0; }
+.ac-scroll select { min-width: 6.5rem; }

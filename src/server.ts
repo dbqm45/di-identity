@@ -21,6 +21,7 @@ import { discoverIssuer, fetchSamlMetadata } from './admin/discovery.ts';
 import { postgresAdminStore } from './admin/store.ts';
 import { modelAppClient, modelAppLinks } from './admin/model-connection.ts';
 import { modelConnectionRoutes } from './model-connection-api.ts';
+import { agentPermissionsRoutes } from './agent-permissions-api.ts';
 import { loadSuite } from './keycloak/configure.ts';
 import { suiteOrganizationOf } from './admin/packages.ts';
 
@@ -57,6 +58,23 @@ modelConnectionRoutes(app, { verifier, read: (() => {
   const store = postgresAdminStore(pool);
   return (organization: string) => store.modelConnection(organization);
 })() });
+
+// An organization's agent permissions matrix (AN16 step 2, contract 0.45.0), for its people and agents and for suite
+// applications with agent-permissions-reader. A person's token from `tf login` (client di-agent-factory-cli) is accepted
+// here, and only here: its audience includes this service for this route (keycloak/suite.json `extraAudiences`).
+agentPermissionsRoutes(app, {
+  verifier: createVerifier({
+    issuer: config.oidcIssuer,
+    audience: config.oidcAudience,
+    authorizedParties: [...config.oidcAuthorizedParties, 'di-agent-factory-cli'],
+    serviceClients: config.oidcServiceClients,
+    fetchJwks: discoveryJwks(config.oidcIssuer),
+  }),
+  read: (() => {
+    const store = postgresAdminStore(pool);
+    return (organization: string) => store.agentPermissions(organization);
+  })(),
+});
 
 // The people lookup for other suite applications (DI Channels), with the di-identity service account. Off until its
 // secret is set: KEYCLOAK_URL (internal) and DI_IDENTITY_CLIENT_SECRET (client di-identity in the suite realm), or

@@ -43,7 +43,7 @@ test('every product client of suite.json except DI Identity, with its descriptio
   assert.equal(byId['di-channels']!.modelClient, 'di-channels-model', 'so does DI Channels');
   assert.equal(byId['di-quality']!.modelClient, 'di-quality-model', 'and DI Quality, for the qa command');
   assert.equal(byId['di-decision']!.modelClient, 'di-decision-model', 'and DI Decision, for the second review');
-  assert.deepEqual(byId['di-decision']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:applications-reader', 'di-identity:model-connection-reader']);
+  assert.deepEqual(byId['di-decision']!.reads.map((c) => `${c.target}:${c.role}`), ['di-identity:applications-reader', 'di-identity:model-connection-reader', 'di-identity:agent-permissions-reader']);
   assert.equal(byId['di-release']!.modelClient, undefined);
   for (const app of ['di-decision', 'di-release', 'di-definition', 'di-release-control', 'sprintdeck', 'di-quality']) {
     assert.ok(byId[app]!.reads.some((c) => c.target === 'di-identity' && c.role === 'applications-reader'), `${app} may read the applications list`);

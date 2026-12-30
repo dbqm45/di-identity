@@ -9,6 +9,7 @@ import type { ChannelsState, Field as ChannelsField } from './channels-settings.
 import { REASON_TEXT, type AppStatus, type Check, type ModelConnection } from './model-connection.ts';
 import { ALWAYS_ON, OUTSIDE, REQUIREMENTS, packagesIn } from './packages.ts';
 import { ICON_SHAPES, STYLESHEET, logoOf, markOf } from './assets.ts';
+import { LEVELS, columnsOf, executeGrants, type AgentPermissions } from './agent-permissions.ts';
 
 /**
  * Pages of the admin console: plain HTML from the server in the suite's design (one stylesheet, docs/plan-admin-console-wyglad.md), no script (the CSP allows none), forms posting back with the
@@ -262,7 +263,51 @@ export function peopleBody(org: string, people: Person[], products: Record<strin
 <table><thead><tr><th>Person</th><th>Product roles</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="3" class="muted">No people yet.</td></tr>'}</tbody></table>`;
 }
 
-export function agentsBody(org: string, agents: AgentView[], csrf: string): string {
+const LEVEL_TEXT: Record<string, string> = {
+  '': '—', none: 'none', read: 'read', propose: 'propose', execute: 'execute',
+};
+
+/**
+ * The agent permissions matrix (AN16 step 2, contract 0.45.0): one row per agent and `*`, one column per system, each
+ * cell a level or — (no entry: the `*` row decides, else read). One form saves the whole matrix; `base` guards against a
+ * change made meanwhile. `execute` lets an agent act without anyone's consent, so the page names every such cell.
+ */
+export function permissionsSection(org: string, matrix: AgentPermissions | null, agentNames: string[], csrf: string): string {
+  const base = `/admin/o/${escape(org)}/agents/permissions`;
+  const columns = columnsOf(matrix);
+  const rows = matrix ? [...matrix.agents] : [{ agent: '*', systems: {} as Record<string, string> }];
+  const blank = { agent: '', systems: {} as Record<string, string> };
+  const all = [...rows, blank];
+  const select = (i: number, key: string, value: string, label: string) =>
+    `<select name="lvl_${i}_${key}" aria-label="${escape(label)}">${['', ...LEVELS].map((l) => `<option value="${l}"${l === value ? ' selected' : ''}>${LEVEL_TEXT[l]}</option>`).join('')}</select>`;
+  const body = all.map((r, i) => {
+    const name = r.agent;
+    const who = name === '*' ? 'every other agent' : name || 'a new agent';
+    const nameCell = name === '*'
+      ? `<input type="hidden" name="agent_${i}" value="*"><strong>*</strong><br><span class="muted">every other agent</span>`
+      : `<input type="text" name="agent_${i}" value="${escape(name)}" size="18" maxlength="120" aria-label="Agent name${name ? ` (${escape(name)})` : ' of a new row'}"${name ? '' : ' placeholder="add an agent"'}>`;
+    const cells = columns.map((c, ci) => `<td>${select(i, String(ci), r.systems[c] ?? '', `${c} for ${who}`)}</td>`).join('');
+    const note = 'note' in r && typeof r.note === 'string' ? r.note : '';
+    const remove = name && name !== '*' ? `<label><input type="checkbox" name="remove_${i}" value="1"> remove</label>` : '';
+    return `<tr><td>${nameCell}</td>${cells}<td>${select(i, 'new', '', `the new system for ${who}`)}</td><td><input type="text" name="note_${i}" value="${escape(note)}" size="20" maxlength="300" aria-label="Note for ${escape(who)}"> ${remove}</td></tr>`;
+  });
+  const grants = executeGrants(matrix);
+  const warning = grants.length
+    ? `<p>${pill('waiting', 'execute')} These agents act without anyone's consent in: ${grants.map(escape).join(', ')}.</p>`
+    : '';
+  const state = matrix
+    ? `<p class="muted">Changed ${escape(matrix.updated_at)} by ${escape(matrix.updated_by.name)}. ${dangerLink(`${base}/remove`, 'Remove the matrix')}</p>`
+    : `<p class="muted">${escape(org)} has no matrix yet: agents work as before, by each repository's own policy. Saving the form creates it.</p>`;
+  const known = agentNames.length ? `<p class="muted">Agents with an account in ${escape(org)}: ${agentNames.map(escape).join(', ')}. A row may also name an agent of the agent factory that has no account.</p>` : '';
+  return `<h2 id="permissions">Permissions</h2>
+<p class="muted">What each agent may do in each system: <strong>read</strong>; <strong>propose</strong> (a draft, branch or pull request that acts only after a person agrees); <strong>execute</strong> (acts without further consent); <strong>none</strong>. — means no entry: the * row decides, else read. Names as the agent audit log has them. The matrix only tightens each repository's own policy.</p>
+${state}${warning}${known}
+<form method="post" action="${base}">${csrfField(csrf)}<input type="hidden" name="base" value="${escape(matrix?.updated_at ?? '')}"><input type="hidden" name="rows" value="${all.length}">
+<div class="ac-scroll" role="region" aria-label="Agent permissions matrix" tabindex="0"><table><thead><tr><th>Agent</th>${columns.map((c) => `<th>${escape(c)}</th>`).join('')}<th><input type="text" name="new_system" size="10" maxlength="64" placeholder="other system" aria-label="Another system"></th><th>Note</th></tr></thead><tbody>${body.join('')}</tbody></table></div>
+<p><button type="submit" class="dis-btn--primary">Save permissions</button></p></form>`;
+}
+
+export function agentsBody(org: string, agents: AgentView[], csrf: string, permissions = ''): string {
   const base = `/admin/o/${escape(org)}/agents`;
   const rows = agents.map((a) => {
     const action = a.enabled ? 'disable' : 'enable';
@@ -272,7 +317,8 @@ export function agentsBody(org: string, agents: AgentView[], csrf: string): stri
   return `<h1>Agents</h1>
 <p>${dangerLink(`${base}/disable-all`, `Turn off every agent of ${escape(org)}`)}
 <span class="muted">New tokens stop at once; issued ones expire within minutes.</span></p>
-<table><thead><tr><th>Agent</th><th>State</th><th>Owner</th><th>Review by</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">No agents.</td></tr>'}</tbody></table>`;
+<table><thead><tr><th>Agent</th><th>State</th><th>Owner</th><th>Review by</th><th></th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">No agents.</td></tr>'}</tbody></table>
+${permissions}`;
 }
 
 const day = (d: Date | null) => (d ? escape(d.toISOString().slice(0, 10)) : '');
