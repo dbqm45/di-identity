@@ -4,7 +4,8 @@ import { TokenError, rolesIn, type Verifier } from '../auth/oidc.ts';
 import { DOMAIN_TAKEN, DirectoryError, NOT_ADDABLE, type Directory, type Person } from './directory.ts';
 import type { Application } from './apps.ts';
 import { connectedTools, statesNotReported, type ConnectedTool, type ConnectionState, type ConnectionStateSource, type ToolView } from './connections.ts';
-import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, slackResultOf, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
+import { page, peopleBody, invitationsBody, joinedPage, signInBody, agentsBody, permissionsSection, appsBody, connectionsBody, logBody, operatingModelBody, channelsBody, slackResultOf, modelBody, refusal, confirmBody, homeBody, slackHandoffBody, type Confirmation, type HomeApp, type OperatingModelView, type ChannelsView, type ModelView } from './pages.ts';
+import { CONTRACT_VERSION, columnsOf, executeGrants, permissionsProblems, rowsFromForm, type AgentPermissions } from './agent-permissions.ts';
 import { AUTHS, REASON_TEXT, checkBaseUrl, connectionProblems, isModel, stamp, type Auth, type Check, type Listing, type ModelAppClient, type ModelConnection } from './model-connection.ts';
 import { CONSOLE_ASSETS } from './assets.ts';
 import { CHANNEL, CHANNELS_APP, NOT_SERVED, timeZones, validTimeZone, type ChannelsClient, type ChannelsSettings, type Field as ChannelsField } from './channels-settings.ts';
@@ -44,6 +45,7 @@ const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const CHANGED_MEANWHILE = 'Someone changed the operating model meanwhile. Open the page again and repeat your change.';
 const MODEL_CHANGED_MEANWHILE = 'Someone changed the AI model connection meanwhile. Open the page again and repeat your change.';
+const PERMISSIONS_CHANGED_MEANWHILE = 'Someone changed the agent permissions meanwhile. Open the page again and repeat your change.';
 const CHANNELS_CHANGED_MEANWHILE = 'Someone changed the channel settings meanwhile. Open the page again and repeat your change.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -418,7 +420,11 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
       const [provider, domains, pending] = await Promise.all([input.directory.provider(org), input.directory.domains(org), input.store.pendingDomains(org)]);
       return html(reply, 200, page(ctx, signInBody(org, provider, domains, session.csrf, `${input.issuer}/broker/org-${org}/endpoint`, pending)));
     }
-    if (section === 'agents') return html(reply, 200, page(ctx, agentsBody(org, await input.directory.agents(org), session.csrf)));
+    if (section === 'agents') {
+      const [agents, matrix] = await Promise.all([input.directory.agents(org), input.store.agentPermissions(org)]);
+      const names = agents.map((a) => a.clientId.replace(/^agent-/, '').replace(new RegExp(`-${org}$`), ''));
+      return html(reply, 200, page(ctx, agentsBody(org, agents, session.csrf, permissionsSection(org, matrix, names, session.csrf))));
+    }
     if (section === 'apps') {
       const [holders, { on, unavailable }] = await Promise.all([input.directory.roleHolders(org), onIn(org)]);
       return html(reply, 200, page(ctx, appsBody(org, input.applications, holders, { on, unavailable, csrf: session.csrf })));
@@ -1178,6 +1184,40 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
     });
   }
 
+  // AN16 step 2 (contract 0.45.0): the agent permissions matrix, saved whole from one form; a person with the admin role
+  // of the organization only (an agent never reaches the console, DI4). Every save names the execute cells in the log.
+  app.post('/admin/o/:org/agents/permissions', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const current = await input.store.agentPermissions(org);
+    const base = current?.updated_at ?? null;
+    if (String(body.base ?? '') !== (base ?? '')) return html(reply, 409, refusal(PERMISSIONS_CHANGED_MEANWHILE));
+    const read = rowsFromForm(body, columnsOf(current), current?.agents ?? []);
+    if ('problem' in read) return html(reply, 400, refusal(read.problem));
+    const next: AgentPermissions = { contract_version: CONTRACT_VERSION, organization: org, updated_at: nextStamp(base), updated_by: person(session), agents: read.rows };
+    const problems = permissionsProblems(next);
+    if (problems.length) return html(reply, 422, refusal(`The matrix would not be valid: ${problems.join('; ')}.`));
+    if (current && JSON.stringify(current.agents) === JSON.stringify(next.agents)) return back(reply, org, 'agents#permissions');
+    if (!(await input.store.saveAgentPermissions(next, base))) return html(reply, 409, refusal(PERMISSIONS_CHANGED_MEANWHILE));
+    const grants = executeGrants(next);
+    await record(session, org, 'agent_permissions_changed', `${current ? 'changed' : 'created'}: ${next.agents.length} row(s); execute: ${grants.join(', ') || 'none'}`);
+    return back(reply, org, 'agents#permissions');
+  });
+
+  app.post('/admin/o/:org/agents/permissions/remove', async (request, reply) => {
+    const { org } = request.params as { org: string };
+    const session = await change(request, reply, org);
+    if (!session) return reply;
+    const current = await input.store.agentPermissions(org);
+    if (!current) return html(reply, 404, refusal('This organization has no agent permissions matrix.'));
+    if (String((request.body as Record<string, unknown>).base ?? '') !== current.updated_at) return html(reply, 409, refusal(PERMISSIONS_CHANGED_MEANWHILE));
+    if (!(await input.store.removeAgentPermissions(org, current.updated_at))) return html(reply, 409, refusal(PERMISSIONS_CHANGED_MEANWHILE));
+    await record(session, org, 'agent_permissions_removed', `${current.agents.length} row(s)`);
+    return back(reply, org, 'agents');
+  });
+
   // --- destructive actions asked first (docs/plan-admin-console-wyglad.md, step 2) ---
   // A GET of the address a destructive form posts to shows what goes and what follows, with the same form behind a red
   // button. It changes nothing; the POST keeps every check of its own and still works without this page.
@@ -1297,6 +1337,20 @@ export function adminRoutes(app: FastifyInstance, input: AdminInput): void {
         'New tokens stop at once; issued ones expire within minutes. Each agent can be turned on again on its own.',
       ],
       action: `/admin/o/${org}/agents/disable-all`, button: 'Turn off every agent', cancel: `/admin/o/${org}/agents`,
+    };
+  }));
+
+  app.get('/admin/o/:org/agents/permissions/remove', confirmFor('agents', async (org) => {
+    const matrix = await input.store.agentPermissions(org);
+    if (!matrix) return { status: 404, message: 'This organization has no agent permissions matrix.' };
+    return {
+      question: `Remove the agent permissions matrix of ${org}?`,
+      effects: [
+        `Its ${matrix.agents.length === 1 ? 'row goes' : `${matrix.agents.length} rows go`}; the agent factory keeps its last copy until its next tf update, then works as before.`,
+        'Agents then follow only each repository\'s own policy, as before the matrix.',
+      ],
+      action: `/admin/o/${org}/agents/permissions/remove`, fields: { base: matrix.updated_at },
+      button: 'Remove the matrix', cancel: `/admin/o/${org}/agents`,
     };
   }));
 

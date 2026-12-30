@@ -471,8 +471,18 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
       'GET', `${R}/clients/${c.id}/evaluate-scopes/generate-example-access-token?userId=${person}&scope=openid`,
     );
     assert.equal(claims.azp, 'di-agent-factory-cli');
-    assert.deepEqual([claims.aud].flat(), ['di-decision']);
+    // DI Identity is an extra audience without any of its roles (AN16 step 2): `tf update` reads the agent permissions
+    // matrix with this token. A mapper of an audience no longer listed goes at the next configure.
+    assert.deepEqual([claims.aud].flat().sort(), ['di-decision', 'di-identity']);
     assert.deepEqual(claims.resource_access, { 'di-decision': { roles: ['editor'] } });
+    const mapperNames = async () => (await admin.call<{ name: string }[]>('GET', `${R}/clients/${c.id}/protocol-mappers/models`)).map((m) => m.name).sort();
+    assert.ok((await mapperNames()).includes('audience-di-identity'));
+    await admin.call('POST', `${R}/clients/${c.id}/protocol-mappers/models`, {
+      name: 'audience-di-release', protocol: 'openid-connect', protocolMapper: 'oidc-audience-mapper',
+      config: { 'included.client.audience': 'di-release', 'access.token.claim': 'true' },
+    });
+    await configure(admin, suite, {});
+    assert.deepEqual((await mapperNames()).filter((n) => n.startsWith('audience-')), ['audience-di-identity']);
     assert.equal(claims.email, undefined);
     await revokeRole(admin, { realm: suite.realm, who: person, role: 'di-decision:editor' });
   });
@@ -856,7 +866,8 @@ test('the suite realm on a real Keycloak: people, organizations, product roles a
     const decisionService = await tokenRequest({ grant_type: 'client_credentials', client_id: 'di-decision', client_secret: await secretOf('di-decision') });
     assert.equal(decisionService.status, 200);
     const decisionAtIdentity = await createVerifier({ issuer, audience: 'di-identity', serviceClients: ['di-decision'], fetchJwks: discoveryJwks(issuer) }).verify(String(decisionService.body.access_token));
-    assert.deepEqual([...decisionAtIdentity.roles].sort(), ['applications-reader', 'model-connection-reader']);
+    // DI Decision also reads the organization's agent permissions matrix (AN16 step 4, contract 0.45.0).
+    assert.deepEqual([...decisionAtIdentity.roles].sort(), ['agent-permissions-reader', 'applications-reader', 'model-connection-reader']);
     const app = buildApp({ version: 't', verifier, eventsSecret: 'x'.repeat(32), vocabulary: loadVocabulary(), events: memoryEventStore(), checkDatabase: async () => {} });
     const emailClients = suite.clients.filter((c) => c.email).map((c) => c.clientId);
     assert.ok(emailClients.includes('di-channels'));

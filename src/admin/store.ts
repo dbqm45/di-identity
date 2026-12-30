@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { Check, Listing, ModelConnection } from './model-connection.ts';
+import { CONTRACT_VERSION, type AgentPermissions, type AgentRow, type Person } from './agent-permissions.ts';
 
 /**
  * Sessions and the change log of the admin console (docs/plan-admin-console.md). A session is found by the SHA-256 of
@@ -86,6 +87,15 @@ export interface AdminStore {
   setModelCheck(organization: string, check: Check): Promise<boolean>;
   /** Removes the connection; false when there was none. */
   removeModelConnection(organization: string): Promise<boolean>;
+  /** The organization's agent permissions matrix (AN16), or null when it has none. */
+  agentPermissions(organization: string): Promise<AgentPermissions | null>;
+  /**
+   * Saves the whole matrix, only if it is still the one with `base` as its `updated_at` (null: none yet); false when
+   * someone changed or removed it meanwhile.
+   */
+  saveAgentPermissions(matrix: AgentPermissions, base: string | null): Promise<boolean>;
+  /** Removes the matrix, only if it is still the one with `base` as its `updated_at`; false otherwise. */
+  removeAgentPermissions(organization: string, base: string): Promise<boolean>;
   /** The organization's domains waiting for their TXT record, oldest first. */
   pendingDomains(organization: string): Promise<PendingDomain[]>;
   /** Adds one; an existing one keeps its token. Returns the stored one. */
@@ -118,6 +128,11 @@ const modelFromRow = (r: ModelRow): ModelConnection => ({
   ...(r.listing ? { listing: r.listing } : {}), ...(r.checks.length ? { checks: r.checks } : {}), updated_at: r.updated_at, updated_by: r.updated_by,
 });
 
+interface PermissionsRow { organization: string; agents: AgentRow[]; updated_at: string; updated_by: Person }
+const permissionsFromRow = (r: PermissionsRow): AgentPermissions => ({
+  contract_version: CONTRACT_VERSION, organization: r.organization, updated_at: r.updated_at, updated_by: r.updated_by, agents: r.agents,
+});
+
 interface PendingRow { organization: string; domain: string; token: string; created_by_sub: string; created_by_name: string; created_at: Date }
 const PENDING_COLUMNS = 'SELECT organization, domain, token, created_by_sub, created_by_name, created_at FROM admin_pending_domains';
 const fromPendingRow = (r: PendingRow): PendingDomain => ({
@@ -126,6 +141,21 @@ const fromPendingRow = (r: PendingRow): PendingDomain => ({
 
 export function postgresAdminStore(pool: pg.Pool): AdminStore {
   return {
+    async agentPermissions(organization) {
+      const { rows } = await pool.query<PermissionsRow>('SELECT organization, agents, updated_at, updated_by FROM agent_permissions WHERE organization = $1', [organization]);
+      return rows[0] ? permissionsFromRow(rows[0]) : null;
+    },
+    async saveAgentPermissions(m, base) {
+      const values = [m.organization, JSON.stringify(m.agents), m.updated_at, JSON.stringify(m.updated_by)];
+      const { rowCount } = base === null
+        ? await pool.query('INSERT INTO agent_permissions (organization, agents, updated_at, updated_by) VALUES ($1, $2, $3, $4) ON CONFLICT (organization) DO NOTHING', values)
+        : await pool.query('UPDATE agent_permissions SET agents = $2, updated_at = $3, updated_by = $4 WHERE organization = $1 AND updated_at = $5', [...values, base]);
+      return rowCount === 1;
+    },
+    async removeAgentPermissions(organization, base) {
+      const { rowCount } = await pool.query('DELETE FROM agent_permissions WHERE organization = $1 AND updated_at = $2', [organization, base]);
+      return rowCount === 1;
+    },
     async modelConnection(organization) {
       const { rows } = await pool.query<ModelRow>(
         'SELECT organization, base_url, auth, protocol, default_model, fast_model, listing, checks, updated_at, updated_by FROM model_connections WHERE organization = $1',
@@ -268,7 +298,7 @@ export function postgresAdminStore(pool: pg.Pool): AdminStore {
 /** For tests and for running without a database. */
 export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
   sessions: Map<string, AdminSession>; events: AdminEvent[]; invitationsByHash: Map<string, Invitation>; off: Set<string>; models: Map<string, ModelConnection>;
-  pending: Map<string, PendingDomain>;
+  pending: Map<string, PendingDomain>; permissions: Map<string, AgentPermissions>;
 } {
   const off = new Set<string>();
   const sessions = new Map<string, AdminSession>();
@@ -277,9 +307,24 @@ export function memoryAdminStore(now: () => number = Date.now): AdminStore & {
   const open = (i: Invitation, at: Date) => !i.usedAt && !i.revokedAt && i.expiresAt > at;
   const models = new Map<string, ModelConnection>();
   const pending = new Map<string, PendingDomain>();
+  const permissions = new Map<string, AgentPermissions>();
   return {
     models,
     pending,
+    permissions,
+    async agentPermissions(organization) {
+      const m = permissions.get(organization);
+      return m ? structuredClone(m) : null;
+    },
+    async saveAgentPermissions(m, base) {
+      if ((permissions.get(m.organization)?.updated_at ?? null) !== base) return false;
+      permissions.set(m.organization, structuredClone(m));
+      return true;
+    },
+    async removeAgentPermissions(organization, base) {
+      if (permissions.get(organization)?.updated_at !== base) return false;
+      return permissions.delete(organization);
+    },
     async modelConnection(organization) {
       const c = models.get(organization);
       return c ? structuredClone(c) : null;

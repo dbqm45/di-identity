@@ -11,7 +11,7 @@ produktów jako role klientów i agenci jako osobne podmioty z właścicielem (D
 | Część | Pliki | Co robi |
 |---|---|---|
 | Stan realmu | `keycloak/suite.json` | aplikacje suity (klienci OIDC) z rolami, które dostają e-mail (DI3), czas życia tokenów osoby (5 min) i agenta (10 min), dostawcy tożsamości |
-| Klienci publiczni | `keycloak/suite.json` (`publicClients`) | narzędzia logujące osobę na jej komputerze, bez sekretu, z PKCE: `di-decision-mcp` dla zdalnego serwera MCP pdi (Claude Code, port zwrotny 33418); token tylko z rolami i odbiorcą `di-decision`, bez e-maila; jedyny zakres opcjonalny to `offline_access` (klienci MCP o niego proszą), z sesją offline do 24 h bez użycia i najwyżej 14 dni; zamiast dynamicznej rejestracji klientów; `di-quality-cli` dla polecenia `qa login` DI Quality: kod urządzenia wpisywany w przeglądarce (RFC 8628, działa też przez SSH), bez przekierowania, token tylko z rolami i odbiorcą `di-quality`, bez e-maila i bez `offline_access` (logowanie trwa tyle, co sesja realmu); `di-agent-factory-cli` dla polecenia `tf login` DI Agent Factory: kod urządzenia jak wyżej, token tylko z rolami i odbiorcą `di-decision` (API do odczytu i MCP pdi), bez e-maila, z `offline_access` i sesją offline jak `di-decision-mcp` (24 h bez użycia, najwyżej 14 dni) |
+| Klienci publiczni | `keycloak/suite.json` (`publicClients`) | narzędzia logujące osobę na jej komputerze, bez sekretu, z PKCE: `di-decision-mcp` dla zdalnego serwera MCP pdi (Claude Code, port zwrotny 33418); token tylko z rolami i odbiorcą `di-decision`, bez e-maila; jedyny zakres opcjonalny to `offline_access` (klienci MCP o niego proszą), z sesją offline do 24 h bez użycia i najwyżej 14 dni; zamiast dynamicznej rejestracji klientów; `di-quality-cli` dla polecenia `qa login` DI Quality: kod urządzenia wpisywany w przeglądarce (RFC 8628, działa też przez SSH), bez przekierowania, token tylko z rolami i odbiorcą `di-quality`, bez e-maila i bez `offline_access` (logowanie trwa tyle, co sesja realmu); `di-agent-factory-cli` dla polecenia `tf login` DI Agent Factory: kod urządzenia jak wyżej, token tylko z rolami i odbiorcą `di-decision` (API do odczytu i MCP pdi) oraz drugim odbiorcą `di-identity` bez żadnej roli (`extraAudiences`, AN16: macierz uprawnień agentów), bez e-maila, z `offline_access` i sesją offline jak `di-decision-mcp` (24 h bez użycia, najwyżej 14 dni) |
 | Klienci gatewaya modelu | `keycloak/suite.json` (`modelClients`) | token, który aplikacja pokazuje gatewayowi modelu organizacji (AN14, uwierzytelnienie „token suity”): `di-definition-model` dla DI Definition, `di-channels-model` dla DI Channels, `di-quality-model` dla `qa --assist` (token wydaje poleceniu `qa` DI Quality, bo `qa` nie ma sekretu), `di-decision-model` dla drugiego przeglądu DI Decision (token wydaje przebiegowi fazy fabryki agentów odbiornik pdi); konto usługowe bez żadnej roli (rolę dodaną ręcznie `configure` usuwa), bez pełnego zakresu, tylko zakres `basic` (bez adresu serwera z `service_account`), odbiorca `di-model-gateway`, a z zakresem `model-gateway-<alias>` także `di-model-gateway:<alias>` jednej organizacji (krok 8a [planu](docs/plan-model-wielu-firm.md); zakres zakłada `configure` dla każdej organizacji i `org create` dla nowej, prosić o niego mogą tylko klienci modelu), więc żadna usługa suity go nie przyjmie; sekret jak pozostałe w `npm run identity -- secrets` (`SUITE_CLIENT_SECRET_DI_DEFINITION_MODEL`, `SUITE_CLIENT_SECRET_DI_CHANNELS_MODEL`, `SUITE_CLIENT_SECRET_DI_QUALITY_MODEL`, `SUITE_CLIENT_SECRET_DI_DECISION_MODEL`) |
 | Konfiguracja | `src/keycloak/configure.ts` | doprowadza Keycloak do stanu z `suite.json`; można uruchamiać wielokrotnie; nie usuwa organizacji, osób ani agentów |
 | Agenci i organizacje | `src/keycloak/agents.ts` | organizacja z domeną; agent: klient `agent-<persona>-<organizacja>` z kontem usługowym, właścicielem, celem, datą przeglądu (90 dni), `private_key_jwt`, rolami (nigdy `admin`); wyłączenie agenta i wszystkich agentów organizacji (AN6) |
@@ -85,6 +85,16 @@ Tylko dla tokenu konta usługowego z listy `OIDC_SERVICE_CLIENTS` z rolą `di-id
 (trzecia: przekazuje połączenie poleceniu `qa` dla `qa scenario draft --assist`) i DI Decision (czwarta: przekazuje
 je drugiemu przeglądowi wymagań i architektury w przebiegu fazy fabryki agentów).
 
+`GET /api/suite/agent-permissions?organization=<alias>` (kontrakt 0.45.0, `contract/agent-permissions.schema.json`,
+AN16 krok 2, plan `docs/plan-an16-uprawnienia-agentow.md` w `dbqm45/pdi`) zwraca macierz uprawnień agentów organizacji:
+agent → system → poziom (`none`, `read`, `propose`, `execute`), z wierszem `*` dla pozostałych agentów. 404, gdy
+organizacja jej nie ma: agenci działają wtedy jak dotąd, według polityki repozytorium. Czytają ją osoba albo agent tej
+organizacji (token wymienia organizację; inna organizacja albo alias, którego nie ma, to ta sama odmowa 403) oraz konto
+usługowe z listy `OIDC_SERVICE_CLIENTS` z rolą `di-identity:agent-permissions-reader` (`configure` nadaje ją DI
+Decision na krok 4). Osoba czyta ją tokenem `tf login` (klient `di-agent-factory-cli`, `tf update` w kroku 3): ta
+trasa, i tylko ona, przyjmuje token tego klienta, który ma DI Identity jako drugiego odbiorcę bez ról. Zmienia ją tylko
+administrator organizacji w Admin Console (Agents → Permissions, niżej); API nie ma zapisu.
+
 Role tylko dla kont usługowych innych aplikacji (`serviceOnlyRoles` przy kliencie) `configure` tworzy razem z klientem,
 ale konsola administratora ich nie pokazuje i nie nadaje ich osobom ani agentom. Dziś dwie:
 `di-decision:decisions-reader` dla konta usługowego DI Definition. Służy do kopii indeksu decyzji suity z API pdi
@@ -97,9 +107,8 @@ akceptacji historyjki z DI Definition obok ostatnich wyników testów, które je
 `/admin` — ekran administratora organizacji klienta ([plan](docs/plan-admin-console.md)): ludzie organizacji z rolami
 w produktach (dodanie po e-mailu osoby, która raz się zalogowała i nie jest w innej organizacji — w pozostałych przypadkach
 jedna odmowa, która nie mówi dlaczego, i link zaproszenia; usunięcie; nadanie i odebranie roli), agenci
-organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6), aplikacje suity (AC2, niżej), połączone narzędzia
-(Connections, niżej) i dziennik zmian
-(`admin_events`, kto i co zmienił).
+organizacji (wyłączenie, włączenie, wyłącznik wszystkich — AN6; ich uprawnienia — AN16, niżej), aplikacje suity
+(AC2, niżej), połączone narzędzia (Connections, niżej) i dziennik zmian (`admin_events`, kto i co zmienił).
 Logowanie przez suitę klientem `di-admin` (kod z PKCE). Każda osoba z organizacji trafia na stronę startową suity
 `/admin/o/<organizacja>` („Your apps”: aplikacje włączone w organizacji, w których ma rolę, z linkiem z
 `APP_URL_<CLIENT_ID>`; „More in the suite”: reszta, bez dostępu). Administrator widzi nad nimi „First steps”
@@ -320,6 +329,24 @@ aplikacje suity używają w tej organizacji — własny gateway organizacji albo
 - Krok 4: jak gateway organizacji ma przyjmować token suity (wydawca, JWKS, odbiorca `di-model-gateway:<alias>`,
   `azp`, czas trzymania kluczy) i sprawdzony przykład dla Envoy:
   [`docs/gateway-modelu.md`](docs/gateway-modelu.md).
+
+### Uprawnienia agentów (AN16, krok 2)
+
+Sekcja Permissions na stronie `/admin/o/<org>/agents` (kontrakt 0.45.0, `src/admin/agent-permissions.ts`, decyzje
+1–8 planu `docs/plan-an16-uprawnienia-agentow.md` w `dbqm45/pdi`): co każdy agent może robić w każdym systemie.
+Macierz trzyma DI Identity (tabela `agent_permissions`, migracja `008`, jedna na organizację).
+
+- Wiersz to nazwa agenta, jak ma ją dziennik agentów (`agent.name` w `agent-audit-event`), albo `*` dla pozostałych;
+  kolumna to system ze słownika dziennika (`target.system`: `repo`, `github`, `jira`, `slack`, aplikacje suity) plus
+  `prod`; lista jest otwarta, pole „other system” dodaje kolumnę. Komórka to poziom albo „—” (brak wpisu: decyduje
+  wiersz `*`, a bez niego `read`; `levelFor()`). Poziomy powyżej `none` to rodzaje akcji dziennika, więc wpis
+  dziennika porównuje się z poziomem wprost.
+- Jeden formularz zapisuje całą macierz z `base` = `updated_at` (równoległa zmiana to 409); taki sam formularz bez
+  zmian nic nie zapisuje. Wiersz zachowuje właściciela, którego miał; konsola go nie ustawia. Każda komórka `execute`
+  (agent działa bez czyjejkolwiek zgody) jest wymieniona nad tabelą i w Change log (`agent_permissions_changed`).
+  Usunięcie pyta najpierw (`agent_permissions_removed`); agenci wracają wtedy do polityki repozytorium.
+- Macierz tylko zaostrza politykę repozytorium (decyzja 5); egzekwuje ją hak fabryki tf (krok 3), a DI Decision pokaże
+  wpisy dziennika powyżej poziomu (krok 4). Zmiana macierzy nie jest decyzją w pdi (decyzja 8).
 
 ### Strona logowania bez hasła (DI1)
 

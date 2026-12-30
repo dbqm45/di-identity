@@ -4,7 +4,20 @@ Schematy i zasady wspólne dla aplikacji suity: pdi, tf, ci_for_sdlc, ShipScope 
 Wersjonowany wg SemVer 2.0.0 w [`contract.json`](contract.json); zmiana niezgodna wstecz podnosi wersję główną
 (w 0.x — drugą liczbę). Odbiorca zdarzeń przypina wersję przez pole `contract_version`.
 
-Wersja: `0.44.1`. Historia: 0.44.1 — poprawka opisu `auth` w
+Wersja: `0.45.0`. Historia: 0.45.0 — schemat [`agent-permissions.schema.json`](agent-permissions.schema.json):
+macierz uprawnień agentów organizacji (AN16, decyzje 1–8
+[planu](https://github.com/dbqm45/pdi/blob/main/docs/plan-an16-uprawnienia-agentow.md) z 2026-12-30) — `organization`,
+`updated_at`, `updated_by` (człowiek bez e-maila; agent nigdy) i wiersze `agents`: nazwa agenta jak `agent.name`
+w dzienniku agentów albo `*` (każdy agent bez własnego wiersza, bez właściciela), opcjonalnie właściciel i notatka,
+`systems` — system (nazwy jak `action.target.system`, małymi literami, lista otwarta) → poziom `none` / `read` /
+`propose` / `execute` (słownik `action.kind` z `none` na początku); system bez wpisu bierze poziom z wiersza `*`,
+a bez niego `read`; organizacja bez macierzy działa jak dotąd; macierz tylko zaostrza politykę repozytorium fabryki;
+właścicielem jest usługa tożsamości suity, fabryka trzyma kopię w `.tf/config/permissions.yaml`; jeden wiersz na
+agenta i odrzucane warianty sprawdza `tools/check_contract.py`; zgodnie wstecz; 0.44.2 — poprawka opisu `auth` w
+[`model-connection.schema.json`](model-connection.schema.json), kształt bez zmian: przejście się skończyło (krok 8f
+[planu modelu AI dla wielu firm](https://github.com/dbqm45/di-identity/blob/main/docs/plan-model-wielu-firm.md),
+DI Identity 0.1.59), więc token klienta modelu ma tylko odbiorcę `di-model-gateway:<alias>` jednej organizacji, a
+wspólnego `di-model-gateway` już nie ma. 0.44.1 — poprawka opisu `auth` w
 [`model-connection.schema.json`](model-connection.schema.json), kształt bez zmian, krok 8a
 [planu modelu AI dla wielu firm](https://github.com/dbqm45/di-identity/blob/main/docs/plan-model-wielu-firm.md): przy
 `suite_token` token klienta modelu dla jednej organizacji (`scope=model-gateway-<alias>`, odbiorca
@@ -63,6 +76,7 @@ agenta; DA1, DA2), `source_reported_at` w nagłówku zmiany (lead time od zgłos
 | [`ai-inventory.schema.json`](ai-inventory.schema.json) | inwentarz systemów AI organizacji: wpis `ai-system` z właścicielem, miejscem działania, klasą ryzyka według Aktu o AI, klasami danych i źródłami (0.39.0, AN15) | plik w rejestrze DI Decision (obok `service-catalog.yaml`); później DI AI Registry | [`examples/ai-inventory.json`](examples/ai-inventory.json) |
 | [`model-connection.schema.json`](model-connection.schema.json) | połączenie organizacji z modelem: adres gatewaya albo API dostawcy, sposób uwierzytelnienia, wykryty protokół, model domyślny i szybki, ostatni odczyt listy i wyniki „Sprawdź model”; bez klucza (0.40.0, AN14, DS5) | usługa tożsamości (DI Identity), przy organizacji; aplikacje czytają przez `GET /api/suite/model-connection` | [`examples/model-connection.json`](examples/model-connection.json) |
 | [`agent-audit-event.schema.json`](agent-audit-event.schema.json) | wpis dziennika działań agenta: kto, czyj, jakim modelem i narzędziem, co zmienił, kto zatwierdził (0.39.0, AN15) | eksport fabryki (JSON Lines) przyjmowany przez DI Decision; później DI AI Registry | [`examples/agent-audit-event.json`](examples/agent-audit-event.json) |
+| [`agent-permissions.schema.json`](agent-permissions.schema.json) | macierz uprawnień agentów organizacji: agent → system → poziom `none` / `read` / `propose` / `execute`, wiersz `*` dla pozostałych (0.45.0, AN16) | usługa tożsamości suity (DI Identity), kopia w fabryce (`.tf/config/permissions.yaml`) | [`examples/agent-permissions.json`](examples/agent-permissions.json) |
 | [`incident.schema.json`](incident.schema.json) | incydent produkcyjny: ważność, otwarcie i rozwiązanie (MTTR), wdrożenie i zmiana przed nim, reakcja z decyzji, raport (0.41.0, AN2) | rejestr DI Decision (`incidents/INC-n.json`) | [`examples/incident.json`](examples/incident.json) |
 | [`connections-summary.schema.json`](connections-summary.schema.json) | stan połączeń aplikacji z narzędziami zewnętrznymi dla organizacji (0.29.0) | odpowiedź aplikacji dla konsoli suity | [`examples/connections-summary.json`](examples/connections-summary.json) |
 | [`reconstruction.schema.json`](reconstruction.schema.json) | eksport rekonstrukcji z kodu: reguły, wymagania i słownik z dowodami `plik:linia` (format `tf-reconstruction`, wersja 1) | `docs/project/00-reconstruction/reconstruction.json` w repo produktu; pisze tf (`recon_export.py`), czyta ci_for_sdlc (konektor rekonstrukcji) | [`examples/reconstruction.json`](examples/reconstruction.json) |

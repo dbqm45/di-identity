@@ -78,6 +78,7 @@ async function world() {
     await t.store.saveModelConnection(connection(org, name, sub), null);
     await t.store.record({ organization: org, actorSub: sub, actorName: name, kind: 'role_granted', subject: `someone of ${org}` });
     await t.store.addPendingDomain({ organization: org, domain: 'new.example', token: `tok-${org}`, createdBySub: sub, createdByName: name });
+    await t.store.saveAgentPermissions({ contract_version: '0.45.0', organization: org, updated_at: permissionsBase, updated_by: { name, id: sub }, agents: [{ agent: '*', systems: { repo: 'propose' } }, { agent: `bot-${org}`, systems: { prod: 'none' } }] }, null);
   }
   await t.store.setAppOff('globex', 'sprintdeck', true, GX_ADMIN);
   outside.asked.length = 0;
@@ -89,6 +90,7 @@ async function world() {
     log: t.store.events.filter((e) => e.organization === org), off: [...t.store.off].filter((k) => k.startsWith(`${org}\n`)), model: t.store.models.get(org),
     decision: outside.decisions[org]!.s, channels: outside.channels[org]!.s,
     domains: t.domains.get(org), pending: [...t.store.pending.values()].filter((d) => d.organization === org),
+    permissions: t.store.permissions.get(org),
   });
   const as = async (sub: string, organization: Record<string, unknown>) => {
     t.issuer.state.next = token({ aud: ['di-admin'], azp: 'di-admin', sub, name: sub === GX_ADMIN ? 'Gx Admin' : 'Adm Test', resource_access: {}, organization });
@@ -120,6 +122,7 @@ interface Case {
 }
 const base = '2026-12-08T09:00:00Z';
 const modelBase = '2026-12-18T10:00:00Z';
+const permissionsBase = '2026-12-29T10:00:00Z';
 const person = { id: 'p-gx' };
 const agent = { clientId: 'agent-x-globex' };
 const invitation = { id: GX_INVITATION };
@@ -170,6 +173,9 @@ const CASES: Record<string, Case> = {
   'POST /admin/o/:org/agents/disable-all': { form: {} },
   'POST /admin/o/:org/agents/:clientId/disable': { params: agent, form: {} },
   'POST /admin/o/:org/agents/:clientId/enable': { params: agent, form: {} },
+  'POST /admin/o/:org/agents/permissions': { form: { base: permissionsBase, rows: '2', agent_0: '*', lvl_0_0: 'read', agent_1: 'bot-globex', lvl_1_8: 'none' } },
+  'GET /admin/o/:org/agents/permissions/remove': {},
+  'POST /admin/o/:org/agents/permissions/remove': { form: { base: permissionsBase } },
 };
 
 const send = (app: App, route: string, org: string, who: { session: string; csrf: string }) => {

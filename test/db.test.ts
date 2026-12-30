@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { SUITE_OWNER, inviteFirstAdmin } from '../src/admin/owner-invitation.ts';
 import { event } from './helpers.ts';
 import { modelStoreScenario } from './model-store-scenario.ts';
+import { permissionsStoreScenario } from './permissions-store-scenario.ts';
 import { organizationStoreScenario } from './organization-store-scenario.ts';
 
 // Runs against a real Postgres when TEST_DATABASE_URL is set (CI sets it); skipped otherwise.
@@ -16,9 +17,9 @@ const url = process.env.TEST_DATABASE_URL;
 test('migrations apply once and the event store deduplicates by id', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
   const pool = createPool({ databaseUrl: url!, databaseSsl: false });
   try {
-    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, model_connections, admin_pending_domains, schema_migrations');
+    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, model_connections, admin_pending_domains, agent_permissions, schema_migrations');
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql', '006_model_connections.sql', '007_pending_domains.sql']);
+    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql', '006_model_connections.sql', '007_pending_domains.sql', '008_agent_permissions.sql']);
     const store = postgresEventStore(pool);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), true);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), false);
@@ -64,6 +65,8 @@ test('migrations apply once and the event store deduplicates by id', { skip: !ur
     assert.deepEqual(await admin.appsOff('globex'), ['sprintdeck']);
     // The organization's model connection (AN14 step 2).
     await modelStoreScenario(admin);
+    // The organization's agent permissions matrix (AN16 step 2).
+    await permissionsStoreScenario(admin);
     // Two organizations side by side (docs/plan-administrator-firmy.md, step 1).
     await organizationStoreScenario(admin);
   } finally {

@@ -49,6 +49,12 @@ export interface SuitePublicClient {
   clientId: string;
   name: string;
   audience: string;
+  /**
+   * More audiences without any of their roles (AN16: `di-identity` for the tf CLI, so `tf update` reads the agent
+   * permissions matrix with the token of `tf login`). Each is an audience mapper `audience-<client>`; such a mapper of a
+   * client no longer listed is removed. The service named must accept this client's person tokens itself.
+   */
+  extraAudiences?: string[];
   /** One line for the admin console's Applications page; not sent to Keycloak. */
   description?: string;
   redirectUris: string[];
@@ -98,6 +104,12 @@ export function modelClientProblems(suite: SuiteConfig): string[] {
     if (!products.has(m.app)) problems.push(`model client ${m.clientId}: ${m.app} is not a product client`);
     if ((suite.serviceRoles ?? []).some((s) => s.client === m.clientId)) problems.push(`model client ${m.clientId}: it must not get service roles (its token goes outside the suite)`);
     if (suite.identityServiceAccount?.client === m.clientId) problems.push(`model client ${m.clientId}: it must not get realm-management roles`);
+  }
+  // A public client's extra audiences (AN16) are product clients other than its own audience, never the console.
+  for (const c of suite.publicClients ?? []) {
+    for (const a of c.extraAudiences ?? []) {
+      if (!products.has(a) || a === c.audience || a === 'di-admin') problems.push(`public client ${c.clientId}: extra audience ${a} must be another product client, not the console`);
+    }
   }
   return problems;
 }
@@ -371,6 +383,16 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     const old = mappers.find((m) => m.name === 'audience');
     if (old) await admin.call('PUT', `${R}/clients/${id}/protocol-mappers/models/${old.id}`, { ...audience, id: old.id });
     else await admin.call('POST', `${R}/clients/${id}/protocol-mappers/models`, audience);
+    const extra = new Set(c.extraAudiences ?? []);
+    for (const m of mappers) {
+      if (m.name?.startsWith('audience-') && !extra.has(m.name.slice('audience-'.length))) await admin.call('DELETE', `${R}/clients/${id}/protocol-mappers/models/${m.id}`);
+    }
+    for (const target of extra) {
+      const more = mapper(`audience-${target}`, 'oidc-audience-mapper', { 'included.client.audience': target, 'access.token.claim': 'true', 'introspection.token.claim': 'true' });
+      const had = mappers.find((m) => m.name === `audience-${target}`);
+      if (had) await admin.call('PUT', `${R}/clients/${id}/protocol-mappers/models/${had.id}`, { ...more, id: had.id });
+      else await admin.call('POST', `${R}/clients/${id}/protocol-mappers/models`, more);
+    }
 
     const target = await clientUuid(c.audience);
     const productRoles = await admin.call<Named[]>('GET', `${R}/clients/${target}/roles`);
@@ -400,7 +422,7 @@ export async function configure(admin: Admin, suite: SuiteConfig, env: NodeJS.Pr
     }
     const offline = c.offlineSession ? `offline_access for ${c.offlineSession.idleSeconds / 3600} h idle, ${c.offlineSession.maxSeconds / 86400} days at most` : 'no offline_access';
     const flow = c.deviceGrant ? (redirects.length ? 'PKCE and device code' : 'device code') : 'PKCE';
-    log(`public client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.audience}, ${flow}, no email, ${offline})`);
+    log(`public client ${c.clientId}: ${found.length ? 'updated' : 'created'} (for ${c.audience}${extra.size ? `, also audience ${[...extra].join(', ')} without roles` : ''}, ${flow}, no email, ${offline})`);
   }
 
   // Model gateway clients (AN14): confidential, client credentials only, no full scope, no role on the service account
