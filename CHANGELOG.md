@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.62] - 2026-12-30
+
+### Added
+
+- **admin:** keep each organization's agent permissions matrix (#89)
+
 ## [0.1.61] - 2026-12-28
 
 ### Added
