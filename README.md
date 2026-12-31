@@ -345,7 +345,7 @@ Macierz trzyma DI Identity (tabela `agent_permissions`, migracja `008`, jedna na
   zmian nic nie zapisuje. Wiersz zachowuje właściciela, którego miał; konsola go nie ustawia. Każda komórka `execute`
   (agent działa bez czyjejkolwiek zgody) jest wymieniona nad tabelą i w Change log (`agent_permissions_changed`).
   Usunięcie pyta najpierw (`agent_permissions_removed`); agenci wracają wtedy do polityki repozytorium.
-- Macierz tylko zaostrza politykę repozytorium (decyzja 5); egzekwuje ją hak fabryki tf (krok 3), a DI Decision pokaże
+- Macierz tylko zaostrza politykę repozytorium (decyzja 5); egzekwuje ją hak fabryki tf (krok 3), a DI Decision pokazuje
   wpisy dziennika powyżej poziomu (krok 4). Zmiana macierzy nie jest decyzją w pdi (decyzja 8).
 
 ### Strona logowania bez hasła (DI1)
