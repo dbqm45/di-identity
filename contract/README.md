@@ -4,7 +4,17 @@ Schematy i zasady wspólne dla aplikacji suity: pdi, tf, ci_for_sdlc, ShipScope 
 Wersjonowany wg SemVer 2.0.0 w [`contract.json`](contract.json); zmiana niezgodna wstecz podnosi wersję główną
 (w 0.x — drugą liczbę). Odbiorca zdarzeń przypina wersję przez pole `contract_version`.
 
-Wersja: `0.45.0`. Historia: 0.45.0 — schemat [`agent-permissions.schema.json`](agent-permissions.schema.json):
+Wersja: `0.47.0`. Historia: 0.47.0 — opcjonalne pole `flaky` (wartość logiczna) w `failures[]` zdarzenia `tests.completed` (DV8, decyzja 5 [planu](https://github.com/dbqm45/pdi/blob/main/docs/plan-dv8-zaufanie-do-testow.md) z 2026-12-31): `true`, gdy DI Quality uznała nieudany test za niestabilny już przed tym przebiegiem (ten sam test z tymi samymi krokami dał na tym samym commicie i w tym samym środowisku i wynik pozytywny, i negatywny); DI Quality zwraca tę listę w odpowiedzi na wysyłkę, a `qa` wpisuje ją do zdarzenia; pole nie zmienia `outcome`, a odbiorca pokazuje taki test przy bramce jako znany niestabilny, bez blokowania; bez pola o niestabilności nic nie wiadomo; odrzucane warianty (tekst, liczba, `null`, inne nowe pole) sprawdza `tools/check_contract.py`; zgodnie wstecz; 0.46.0 — ustalenia z komentarzy zgłoszenia w historyjce (AN12, decyzje 1–7
+[planu](https://github.com/dbqm45/pdi/blob/main/docs/plan-an12-ustalenia-z-komentarzy.md) z 2026-12-30): w
+[`story.schema.json`](story.schema.json) opcjonalne `findings` — `kind` `rejected` (odrzucony wariant) / `non_goal`
+(czego nie robimy) / `decision` (ustalenie zmieniające sposób wykonania), `text`, `source` (komentarz: `ref` `#N` =
+miejsce u źródła liczone przed odsianiem szumu, `author` bez e-maila, `at` dzień, `quote` do 300 znaków, dosłownie
+w komentarzu po filtrze), `accepted_by` (człowiek, agent nigdy) i `accepted_at`; ustalenie bez przyjęcia nie
+wychodzi poza aplikację, która je zaproponowała; opcjonalne `scenarios[].source` — skąd kryterium: `description`,
+`criteria_field` albo `comment` z `ref` (kryterium z komentarza tylko po przyjęciu przez człowieka); zestaw
+[`fixtures/comment-noise/`](fixtures/comment-noise/README.md): reguły filtra szumu (boty, same potwierdzenia, zmiany
+statusu, cytaty, podpisy, limity) i przypadki, które przechodzą tf i DI Definition, z wzorcową implementacją
+w `tools/check_contract.py`; historyjka bez nowych pól przechodzi jak dotąd; zgodnie wstecz; 0.45.0 — schemat [`agent-permissions.schema.json`](agent-permissions.schema.json):
 macierz uprawnień agentów organizacji (AN16, decyzje 1–8
 [planu](https://github.com/dbqm45/pdi/blob/main/docs/plan-an16-uprawnienia-agentow.md) z 2026-12-30) — `organization`,
 `updated_at`, `updated_by` (człowiek bez e-maila; agent nigdy) i wiersze `agents`: nazwa agenta jak `agent.name`
@@ -65,7 +75,7 @@ agenta; DA1, DA2), `source_reported_at` w nagłówku zmiany (lead time od zgłos
 | [`change.schema.json`](change.schema.json) | nagłówek YAML artefaktu w `docs/project/changes/CHG-n/` (nagłówek tf + `change`, `source`, od 0.5.0 opcjonalnie `source_reported_at`, `tasks`) | repo zmiany | [`examples/change.json`](examples/change.json) |
 | [`task.schema.json`](task.schema.json) | cięcie `TSK` z rodzicem `CHG` | `plan.md` zmiany | [`examples/task.json`](examples/task.json) |
 | [`event.schema.json`](event.schema.json) | koperta zdarzenia i treść dla każdego typu | wymiana między projektami | `examples/event-*.json` |
-| [`story.schema.json`](story.schema.json) | historyjka `US-n` (albo klucz z Jiry) ze scenariuszami `AC-n` w formacie `gwt`, `ears` albo `free` | eksport z tf, konektor repo ci_for_sdlc | [`examples/story.json`](examples/story.json) |
+| [`story.schema.json`](story.schema.json) | historyjka `US-n` (albo klucz z Jiry) ze scenariuszami `AC-n` w formacie `gwt`, `ears` albo `free`, źródłem kryterium i przyjętymi ustaleniami z komentarzy zgłoszenia (0.46.0, AN12) | eksport z tf, konektor repo ci_for_sdlc | [`examples/story.json`](examples/story.json) |
 | [`release-plan.schema.json`](release-plan.schema.json) | plan wydania zmiany: MVP z miarą, linie `R1…Rn` z cięciami, flagi z etapami udostępniania; od 0.12.0 opcjonalnie `targets` (cele zmiany: pokrycie, mutacje, wydajność, ewaluacje AI) | `changes/CHG-n/release.yaml` | [`examples/release-plan.json`](examples/release-plan.json) i [`examples/release-plan-ai.json`](examples/release-plan-ai.json) |
 | [`autonomy.schema.json`](autonomy.schema.json) | polityka autonomii organizacji: typ decyzji → poziom 0–3, okno weta, warunek, progi obniżenia i podniesienia | konfiguracja organizacji (zmiana polityki to decyzja człowieka) | [`examples/autonomy.json`](examples/autonomy.json) |
 | [`triage-recommendation.schema.json`](triage-recommendation.schema.json) | rekomendacja triażu `PRB`: stan pdi z polami, których wymaga, i stan tf z tabeli mapowania; decyzję podejmuje człowiek w pdi | wyjście triażu tf (`triage_pdi.py recommend`) dla pdi | [`examples/triage-recommendation.json`](examples/triage-recommendation.json) |
@@ -82,6 +92,7 @@ agenta; DA1, DA2), `source_reported_at` w nagłówku zmiany (lead time od zgłos
 | [`reconstruction.schema.json`](reconstruction.schema.json) | eksport rekonstrukcji z kodu: reguły, wymagania i słownik z dowodami `plik:linia` (format `tf-reconstruction`, wersja 1) | `docs/project/00-reconstruction/reconstruction.json` w repo produktu; pisze tf (`recon_export.py`), czyta ci_for_sdlc (konektor rekonstrukcji) | [`examples/reconstruction.json`](examples/reconstruction.json) |
 | [`design-links.schema.json`](design-links.schema.json) | tabela ramek z `design.md`: wymaganie → ścieżka → stan → ramka Figmy (`file_key`, `node_id`); `missing` i `not_applicable` z uwagą | `docs/project/changes/CHG-n/design.md`; pisze tf (faza design), czyta ci_for_sdlc (konektor repo) | [`examples/design.md`](examples/design.md) → [`examples/design-links.json`](examples/design-links.json) |
 | [`fixtures/story-shape/`](fixtures/story-shape/README.md) | zestaw wzorcowy reguł STORY i AC: historyjki, oczekiwane wyniki, wspólne słownictwo | testy tf i ci_for_sdlc | — |
+| [`fixtures/comment-noise/`](fixtures/comment-noise/README.md) | reguły i przypadki filtra szumu w komentarzach zgłoszenia przed modelem: boty, same potwierdzenia, zmiany statusu, cytaty, podpisy, limity (0.46.0, AN12) | testy tf i ci_for_sdlc | — |
 | [`fixtures/applies-to/cases.json`](fixtures/applies-to/cases.json) | przypadki dopasowania wzorców `applies_to.paths` do ścieżek plików i wzorce, które schemat odrzuca (0.22.0, [`decision-record.md`](decision-record.md) §4a) | testy pdi, tf i ci_for_sdlc | — |
 
 Walidacja w Pythonie: `from pdi import contract; contract.errors("problem", obj)` (pusta lista = poprawny);

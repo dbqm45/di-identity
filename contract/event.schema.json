@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/dbqm45/pdi/contract/event.schema.json",
-  "title": "Zdarzenie (kontrakt suity 0.45.0)",
+  "title": "Zdarzenie (kontrakt suity 0.47.0)",
   "description": "Koperta zdarzenia wymienianego między aplikacjami suity (pdi, tf, ci_for_sdlc, ShipScope, DI Quality); treść (payload) zależy od typu; `monitor` to narzędzie monitoringu organizacji, które przez ogólny podpisany webhook wysyła tylko `incident.opened` i `incident.resolved` (AN2) i nie jest aplikacją suity.",
   "type": "object",
   "additionalProperties": false,
@@ -1989,6 +1989,10 @@
               "message": {
                 "type": "string",
                 "maxLength": 500
+              },
+              "flaky": {
+                "type": "boolean",
+                "description": "0.47.0 (DV8): DI Quality uznała ten test za niestabilny przed tym przebiegiem — ten sam test z tymi samymi krokami dał na tym samym commicie i w tym samym środowisku i wynik pozytywny, i negatywny. Informacja dla bramki, nie zmienia `outcome`; bez pola nic nie wiadomo o niestabilności."
               }
             }
           }
