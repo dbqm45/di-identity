@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import type { AgentPermissions } from '../src/admin/agent-permissions.ts';
+import { CONTRACT_VERSION, type AgentPermissions } from '../src/admin/agent-permissions.ts';
 import type { AdminStore } from '../src/admin/store.ts';
 
 /** The agent permissions matrix's store rules (AN16 step 2), run on the memory store and on Postgres (test/db.test.ts). */
 export async function permissionsStoreScenario(store: AdminStore): Promise<void> {
   const first: AgentPermissions = {
-    contract_version: '0.45.0', organization: 'acme', updated_at: '2026-12-30T10:00:00Z', updated_by: { name: 'Adm', id: 's-1' },
+    contract_version: CONTRACT_VERSION, organization: 'acme', updated_at: '2026-12-30T10:00:00Z', updated_by: { name: 'Adm', id: 's-1' },
     agents: [{ agent: '*', systems: { repo: 'propose', prod: 'none' } }, { agent: 'jan', owner: { name: 'Jan' }, systems: { github: 'execute' }, note: 'release' }],
   };
   assert.equal(await store.agentPermissions('acme'), null);

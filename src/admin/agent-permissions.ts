@@ -29,7 +29,7 @@ export interface AgentPermissions {
 }
 
 /** The contract version this service writes. */
-export const CONTRACT_VERSION = '0.45.0';
+export const CONTRACT_VERSION = '0.47.0';
 /** Patterns of the pinned schema (a test compares them). */
 export const AGENT_NAME = /^(\*|[a-z0-9][a-z0-9._:-]{0,119})$/;
 export const SYSTEM = /^[a-z0-9][a-z0-9._-]{0,63}$/;
