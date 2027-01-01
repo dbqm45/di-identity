@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Entries are written by `npm run release` from Conventional Commits (RELEASING.md).
 
+## [0.1.66] - 2027-01-01
+
+### Added
+
+- **cli:** freeze, delete and unblock an organization (#94)
+
 ## [0.1.65] - 2027-01-01
 
 ### Fixed
