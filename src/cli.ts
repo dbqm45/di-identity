@@ -7,6 +7,9 @@
  *   npm run identity -- org create <alias> "<name>" [<domain>]
  *   npm run identity -- org add-member <alias> <e-mail | user name | sub>
  *   npm run identity -- org invite-admin <alias>                 # one-time link for the first administrator (7 days)
+ *   npm run identity -- org freeze <alias> --dry-run | --confirm <alias> [--operator <name>]   # deleting an organization, 1/2
+ *   npm run identity -- org delete <alias> --dry-run | --confirm <alias> [--operator <name>] [--counts <json>]   # 2/2, after the apps
+ *   npm run identity -- org unblock <alias> --dry-run | --confirm <alias> [--operator <name>]  # a deleted organization's alias freed
  *   npm run identity -- role grant <client>:<role> <e-mail | user name | sub> --org <alias>   # e.g. di-release-control:admin
  *   npm run identity -- role revoke <client>:<role> <e-mail | user name | sub> --org <alias>  # in that organization only
  *   npm run identity -- roles migrate [apply]        # realm-wide roles → each organization's role groups (dry run without apply)
@@ -21,11 +24,19 @@
  *
  * Environment: KEYCLOAK_URL (internal, e.g. http://keycloak:8080), KEYCLOAK_ADMIN_USERNAME, KEYCLOAK_ADMIN_PASSWORD;
  * for configure also GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and REDIRECT_<CLIENT_ID> (see .env.example); for
- * org invite-admin also DATABASE_URL, DATABASE_SSL (the service's database) and ADMIN_PUBLIC_URL (the console's address).
+ * org invite-admin also DATABASE_URL, DATABASE_SSL (the service's database) and ADMIN_PUBLIC_URL (the console's address);
+ * for org create, freeze, delete and unblock also DATABASE_URL and DATABASE_SSL (the blocked aliases), and for freeze,
+ * delete and unblock SUITE_ORGANIZATION (the default organization, which they refuse). Deleting an organization:
+ * dbqm45/pdi docs/plan-usuwanie-organizacji.md.
  */
 import { readFileSync } from 'node:fs';
 import { keycloakAdmin } from './keycloak/admin.ts';
 import { createAgent, createOrganization, disableOrganizationAgents, listAgents, organizationByAlias, setAgentEnabled } from './keycloak/agents.ts';
+import {
+  assertAgentOrganizationOn, assertNotBlocked, assertOrganizationOn, deleteOrganization, freezeOrganization, parseAppCounts, unblockOrganization, type Outcome, type RemovalMode,
+} from './keycloak/organization-removal.ts';
+import { postgresRemovalStore } from './admin/removals.ts';
+import { suiteOrganizationOf } from './admin/packages.ts';
 import { inviteFirstAdmin } from './admin/owner-invitation.ts';
 import { postgresAdminStore } from './admin/store.ts';
 import { createPool } from './db/pool.ts';
@@ -43,12 +54,16 @@ const need = (name: string): string => {
   return v;
 };
 
+/** Switches: options without a value. */
+const SWITCHES = new Set(['--dry-run']);
+
 function options(args: string[]): { positional: string[]; flags: Map<string, string[]> } {
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? '';
-    if (a.startsWith('--')) {
+    if (SWITCHES.has(a)) flags.set(a.slice(2), ['']);
+    else if (a.startsWith('--')) {
       const value = args[++i];
       if (value === undefined) throw new Error(`${a} needs a value`);
       flags.set(a.slice(2), [...(flags.get(a.slice(2)) ?? []), value]);
@@ -112,9 +127,43 @@ async function main(argv: string[]): Promise<void> {
     console.log(`✓ ${secrets.size} client secrets written to ${file} (${[...secrets.keys()].join(', ')})`);
     return;
   }
+  const database = () => createPool({ databaseUrl: need('DATABASE_URL'), databaseSsl: process.env.DATABASE_SSL !== 'false' });
+
+  if (area === 'org' && (action === 'freeze' || action === 'delete' || action === 'unblock')) {
+    // Deleting an organization (dbqm45/pdi docs/plan-usuwanie-organizacji.md): only here, never through a route.
+    const [alias] = positional;
+    const usage = `usage: org ${action} <alias> --dry-run | --confirm <alias> [--operator <name>]${action === 'delete' ? ' [--counts <json>]' : ''}`;
+    const dryRun = flags.has('dry-run');
+    const confirm = flags.get('confirm')?.[0];
+    if (!alias || dryRun === Boolean(confirm)) throw new Error(usage);
+    const mode: RemovalMode = dryRun
+      ? { dryRun: true }
+      : { confirm: confirm!, operator: flags.get('operator')?.[0] ?? (process.env.SUDO_USER || process.env.USER || 'operator') };
+    const counts = action === 'delete' && flags.has('counts') ? parseAppCounts(flags.get('counts')![0]!) : {};
+    const pool = database();
+    try {
+      const deps = { admin, suite, store: postgresRemovalStore(pool), defaultOrganization: suiteOrganizationOf(process.env) ?? '' };
+      const outcome: Outcome<object> = action === 'freeze'
+        ? await freezeOrganization(deps, alias, mode)
+        : action === 'delete' ? await deleteOrganization(deps, alias, mode, counts) : await unblockOrganization(deps, alias, mode);
+      if (outcome.nothingToDo) console.log(`✓ organization ${alias} is already deleted; nothing to do`);
+      else console.log(`${outcome.dryRun ? '· dry run, nothing changed:' : '✓'} org ${action} ${alias} ${JSON.stringify(outcome.counts)}`);
+      if (!outcome.dryRun && action === 'freeze') console.log(`  Next: each application's deletion, then org delete ${alias} --confirm ${alias}.`);
+      if (!outcome.dryRun && action === 'unblock') console.log(`  org create ${alias} … makes it from nothing; nothing of the deleted one comes back.`);
+    } finally {
+      await pool.end();
+    }
+    return;
+  }
   if (area === 'org' && action === 'create') {
     const [alias, name, domain] = positional;
     if (!alias || !name) throw new Error('usage: org create <alias> "<name>" [<domain>]');
+    const pool = database();
+    try {
+      await assertNotBlocked(postgresRemovalStore(pool), alias);
+    } finally {
+      await pool.end();
+    }
     await createOrganization(admin, { realm: suite.realm, alias, name, ...(domain ? { domain } : {}) });
     // Its scope for tokens to its model gateway (step 8a of docs/plan-model-wielu-firm.md); configure makes it too.
     await ensureModelScope(admin, suite, alias);
@@ -124,6 +173,7 @@ async function main(argv: string[]): Promise<void> {
   if (area === 'org' && action === 'add-member') {
     const [alias, who] = positional;
     if (!alias || !who) throw new Error('usage: org add-member <alias> <e-mail | user name | sub>');
+    await assertOrganizationOn(admin, suite.realm, alias);
     const added = await addMember(admin, { realm: suite.realm, organization: alias, who });
     console.log(added ? `✓ ${who} added to ${alias}` : `✓ ${who} already is a member of ${alias}`);
     return;
@@ -132,8 +182,9 @@ async function main(argv: string[]): Promise<void> {
     // Step 7 of docs/plan-administrator-firmy.md: the person signs in once and is the organization's administrator.
     const [alias] = positional;
     if (!alias) throw new Error('usage: org invite-admin <alias>');
-    const pool = createPool({ databaseUrl: need('DATABASE_URL'), databaseSsl: process.env.DATABASE_SSL !== 'false' });
+    const pool = database();
     try {
+      await assertNotBlocked(postgresRemovalStore(pool), alias);
       const made = await inviteFirstAdmin({
         store: postgresAdminStore(pool),
         organization: alias,
@@ -154,6 +205,7 @@ async function main(argv: string[]): Promise<void> {
     if (!role || !who) throw new Error(`usage: role ${action} <client>:<role> <e-mail | user name | sub> --org <alias>`);
     // Roles per organization (docs/plan-role-per-organizacja.md): a role holds in one organization only.
     const organization = flag('org');
+    if (action === 'grant') await assertOrganizationOn(admin, suite.realm, organization);
     await (action === 'grant' ? grantOrgRole : revokeOrgRole)(admin, { realm: suite.realm, organization, role, who });
     console.log(action === 'grant' ? `✓ ${role} granted to ${who} in ${organization}` : `✓ ${role} revoked from ${who} in ${organization}`);
     return;
@@ -172,6 +224,7 @@ async function main(argv: string[]): Promise<void> {
   if (area === 'agent' && action === 'create') {
     const [persona] = positional;
     if (!persona) throw new Error('usage: agent create <persona> --org … --owner … --purpose … --key …');
+    await assertOrganizationOn(admin, suite.realm, flag('org'));
     const agent = await createAgent(admin, {
       realm: suite.realm,
       persona,
@@ -194,6 +247,7 @@ async function main(argv: string[]): Promise<void> {
   if (area === 'agent' && (action === 'disable' || action === 'enable')) {
     const [clientId] = positional;
     if (!clientId) throw new Error(`usage: agent ${action} <client-id>`);
+    if (action === 'enable') await assertAgentOrganizationOn(admin, suite.realm, clientId);
     await setAgentEnabled(admin, suite.realm, clientId, action === 'enable');
     console.log(`✓ agent ${clientId} ${action}d`);
     return;

@@ -430,6 +430,44 @@ npm run identity -- configure
 npm run identity -- secrets --env-file .env          # lokalnie; pdi: sdlc up robi to samo do ~/.sdlc/env
 ```
 
+### Usuwanie organizacji
+
+Tylko operator suity, tylko z wiersza poleceń (żadna trasa HTTP), w kolejności
+[planu](https://github.com/dbqm45/pdi/blob/main/docs/plan-usuwanie-organizacji.md) (decyzja 2): najpierw zamrożenie
+tutaj, potem usunięcie danych w każdej aplikacji, na końcu usunięcie tutaj. Skrypt w di-deploy (krok 9 planu) wywoła
+wszystko po kolei; do tego czasu polecenia uruchamia się ręcznie:
+
+```sh
+docker compose run --rm admin org freeze acme --dry-run            # tylko liczby, nic się nie zmienia
+docker compose run --rm admin org freeze acme --confirm acme --operator jan
+#   … usunięcie danych acme w aplikacjach …
+docker compose run --rm admin org delete acme --dry-run
+docker compose run --rm admin org delete acme --confirm acme --operator jan [--counts '{"di-release":{"workspaces":1}}']
+docker compose run --rm admin org unblock acme --confirm acme --operator jan   # tylko gdy firma wraca pod tym aliasem
+```
+
+- **`org freeze`**: alias trafia na listę zablokowanych (tabela `blocked_organizations`, migracja `009`), więc
+  `org create` i `org invite-admin` go odmawiają. Organizacja jest wyłączona w Keycloak, każdy członek traci role w niej
+  i członkostwo, jej agenci są wyłączeni (`agent enable` ich nie włączy), otwarte zaproszenia unieważnione, a sesje
+  konsoli tracą tę organizację. Od tej chwili żaden nowy token nie niesie tej organizacji, więc żadna aplikacja jej
+  nie założy ponownie. `org add-member`, `role grant` i `agent create` odmawiają wyłączonej organizacji. Identyfikatory
+  usuniętych osób zostają w tabeli do `org delete`.
+- **`org delete`** (tylko po zamrożeniu): organizacja w Keycloak z grupami ról i domenami, jej dostawca tożsamości
+  (`org-<alias>`), zakres `model-gateway-<alias>`, klienci jej agentów (po atrybucie `organization` konta usługowego),
+  konta osób, które nie należą do żadnej innej organizacji (decyzja 3; pozostałe tracą tylko członkostwo, już przy
+  zamrożeniu), oraz wiersze tej usługi: dziennik, zaproszenia, wyłączone aplikacje, połączenie z modelem, domeny
+  czekające na TXT, uprawnienia agentów, sesje usuniętych osób. Alias zostaje zablokowany, a lista identyfikatorów
+  osób znika. `--counts` dopisuje do śladu liczby z aplikacji (obiekt aplikacji z liczbami całkowitymi, bez danych).
+- **`org unblock`**: tylko dla organizacji usuniętej do końca, nigdy zamrożonej w trakcie. Potem `org create` zakłada
+  organizację od zera: żadne dane, sesje, tokeny ani konta z poprzedniego okresu nie wracają, więc firmę zaprasza się
+  od nowa (`org invite-admin`). Firma może też wrócić pod nowym aliasem bez odblokowania.
+
+Każde polecenie ma `--dry-run` (tylko liczy) albo `--confirm <alias>` z tym samym aliasem, odmawia organizacji
+domyślnej (`SUITE_ORGANIZATION`, które musi być ustawione) i daje się uruchomić ponownie po częściowym błędzie. Ślad
+w tabeli `organization_removals`: data, alias, działanie, operator (`--operator`, inaczej `SUDO_USER`/`USER`) i same
+liczby. Wszystkie cztery (`org create` też) potrzebują `DATABASE_URL`. Sprawdzone na Keycloak 26.7.5
+(`test/organization-removal.test.ts`, własny realm, dwie organizacje i osoba w obu).
+
 ### Zmiana klucza podpisu realmu
 
 Tokeny dostępu i tokeny ID podpisuje klucz `RS256` realmu. Zmienia się go w trzech krokach rozłożonych na dobę,
