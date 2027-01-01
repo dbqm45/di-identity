@@ -4,7 +4,8 @@ import { createPool } from '../src/db/pool.ts';
 import { runMigrations } from '../src/db/migrate.ts';
 import { postgresEventStore } from '../src/events/store.ts';
 import { postgresAdminStore } from '../src/admin/store.ts';
-import { createHash } from 'node:crypto';
+import { postgresRemovalStore } from '../src/admin/removals.ts';
+import { createHash, randomUUID } from 'node:crypto';
 import { SUITE_OWNER, inviteFirstAdmin } from '../src/admin/owner-invitation.ts';
 import { event } from './helpers.ts';
 import { modelStoreScenario } from './model-store-scenario.ts';
@@ -17,9 +18,9 @@ const url = process.env.TEST_DATABASE_URL;
 test('migrations apply once and the event store deduplicates by id', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
   const pool = createPool({ databaseUrl: url!, databaseSsl: false });
   try {
-    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, model_connections, admin_pending_domains, agent_permissions, schema_migrations');
+    await pool.query('DROP TABLE IF EXISTS received_events, admin_sessions, admin_events, admin_invitations, admin_applications_off, model_connections, admin_pending_domains, agent_permissions, blocked_organizations, organization_removals, schema_migrations');
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql', '006_model_connections.sql', '007_pending_domains.sql', '008_agent_permissions.sql']);
+    assert.deepEqual([...first!, ...second!], ['001_received_events.sql', '002_admin_console.sql', '003_admin_invitations.sql', '004_organization_applications.sql', '005_admin_session_members.sql', '006_model_connections.sql', '007_pending_domains.sql', '008_agent_permissions.sql', '009_blocked_organizations.sql']);
     const store = postgresEventStore(pool);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), true);
     assert.equal(await store.save(event({ id: 'db-1' }) as never), false);
@@ -106,6 +107,63 @@ test('domains waiting for their TXT record: per organization, an added one keeps
     assert.equal(await admin.removePendingDomain('pd-a', 'shared.example'), true);
     assert.equal(await admin.removePendingDomain('pd-a', 'shared.example'), false);
     assert.deepEqual((await admin.pendingDomains('pd-b')).map((d) => d.token), ['tok-b'], 'the other organization keeps its own');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('deleting an organization: the blocked alias, the trail and this service\'s rows of it, never another\'s', { skip: !url && 'TEST_DATABASE_URL is not set' }, async () => {
+  const pool = createPool({ databaseUrl: url!, databaseSsl: false });
+  try {
+    await runMigrations(pool);
+    for (const table of ['admin_events', 'admin_invitations', 'admin_applications_off', 'model_connections', 'admin_pending_domains', 'agent_permissions']) {
+      await pool.query(`DELETE FROM ${table} WHERE organization IN ('rm-a', 'rm-b')`);
+    }
+    await pool.query("DELETE FROM blocked_organizations WHERE alias IN ('rm-a', 'rm-b')");
+    await pool.query("DELETE FROM organization_removals WHERE alias IN ('rm-a', 'rm-b')");
+    await pool.query("DELETE FROM admin_sessions WHERE sub LIKE 'rm-%'");
+    const admin = postgresAdminStore(pool);
+    const store = postgresRemovalStore(pool);
+    const later = new Date(Date.now() + 86_400_000);
+    for (const org of ['rm-a', 'rm-b']) {
+      await admin.record({ organization: org, actorSub: 's', actorName: 'A', kind: 'person_added', subject: 'X' });
+      await admin.createInvitation(`h-${org}`, { id: randomUUID(), organization: org, roles: ['di-release:viewer'], createdBySub: 's', createdByName: 'A', expiresAt: later });
+      await admin.setAppOff(org, 'di-release', true, 'A');
+      await admin.addPendingDomain({ organization: org, domain: `${org}.example`, token: 't', createdBySub: 's', createdByName: 'A' });
+    }
+    const session = { name: 'P', csrf: 'c', expiresAt: later };
+    await admin.saveSession('rm-h1', { ...session, sub: 'rm-only', organizations: ['rm-a'], memberOf: ['rm-a'] });
+    await admin.saveSession('rm-h2', { ...session, sub: 'rm-both', organizations: ['rm-b'], memberOf: ['rm-a', 'rm-b'] });
+
+    assert.equal(await store.blocked('rm-a'), null);
+    await store.freeze('rm-a', ['p1', 'p2']);
+    await store.freeze('rm-a', ['p2', 'p3']);
+    assert.deepEqual({ ...(await store.blocked('rm-a')), members: (await store.blocked('rm-a'))!.members.sort() }, { state: 'frozen', members: ['p1', 'p2', 'p3'] });
+    // At freeze: open invitations revoked, the organization out of every console session.
+    assert.equal(await store.closeAccess('rm-a'), 1);
+    assert.equal((await admin.invitations('rm-a'))[0]!.revokedAt instanceof Date, true);
+    assert.equal((await admin.invitations('rm-b'))[0]!.revokedAt, null);
+    assert.deepEqual([(await admin.session('rm-h1'))?.memberOf, (await admin.session('rm-h2'))?.memberOf], [[], ['rm-b']]);
+
+    const expected = { admin_events: 1, admin_invitations: 1, admin_applications_off: 1, model_connections: 0, admin_pending_domains: 1, agent_permissions: 0, admin_sessions: 1 };
+    assert.deepEqual(await store.countRows('rm-a', ['rm-only']), expected);
+    assert.deepEqual(await store.deleteRows('rm-a', ['rm-only']), expected);
+    assert.deepEqual(await store.countRows('rm-a', []), { ...expected, admin_events: 0, admin_invitations: 0, admin_applications_off: 0, admin_pending_domains: 0, admin_sessions: 0 });
+    assert.equal(await admin.session('rm-h1'), null, "a deleted person's session goes");
+    assert.deepEqual((await admin.session('rm-h2'))?.organizations, ['rm-b'], "anyone else's stays");
+    assert.equal((await admin.latest('rm-b', 5)).length, 1, 'the other organization keeps its rows');
+    assert.deepEqual(await admin.appsOff('rm-b'), ['di-release']);
+    assert.equal((await admin.pendingDomains('rm-b')).length, 1);
+
+    assert.equal(await store.unblock('rm-a'), false, 'frozen, not deleted');
+    await store.markDeleted('rm-a');
+    assert.deepEqual(await store.blocked('rm-a'), { state: 'deleted', members: [] });
+    await assert.rejects(store.freeze('rm-a', []), /already deleted/);
+    await store.record({ alias: 'rm-a', action: 'delete', operator: 'ops', counts: { people: 1 } });
+    assert.equal(await store.unblock('rm-a'), true);
+    assert.equal(await store.blocked('rm-a'), null);
+    await store.record({ alias: 'rm-a', action: 'unblock', operator: 'ops', counts: { unblocked: 1 } });
+    assert.deepEqual((await store.trail('rm-a')).map((e) => [e.action, e.operator, e.counts]), [['delete', 'ops', { people: 1 }], ['unblock', 'ops', { unblocked: 1 }]]);
   } finally {
     await pool.end();
   }
